@@ -1,0 +1,16 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: ForeverUpgrades
+## Notes: Best owned Druid gear and TSM vendor-value markers
+## Author: ForeverUpgrades contributors
+## Version: 1.0.0
+## OptionalDeps: ForeverBiS, EllesmereUI, EllesmereUIBags, EUIStandaloneBags, TradeSkillMaster
+## SavedVariablesPerCharacter: ForeverUpgradesDB
+## X-Credits: Data from ForeverDB.net (https://foreverdb.net)
+
+Data\Gear.lua
+Data\GearSources.lua
+Data\HelperGear.lua
+Rules.lua
+Scoring.lua
+Addon.lua

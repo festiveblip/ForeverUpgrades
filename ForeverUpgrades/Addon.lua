@@ -1,0 +1,380 @@
+local addonName, ns = ...
+local Rules, Scoring = ns.Rules, ns.Scoring
+local frame = CreateFrame("Frame")
+local db, bankOpen, queued, ready, ellesmere
+local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
+local buttons = setmetatable({}, { __mode = "k" })
+local stock = setmetatable({}, { __mode = "k" })
+local markedTips = setmetatable({}, { __mode = "k" })
+
+local groups = {
+    INVTYPE_HEAD = "head", INVTYPE_NECK = "neck", INVTYPE_SHOULDER = "shoulder",
+    INVTYPE_CLOAK = "back", INVTYPE_CHEST = "chest", INVTYPE_ROBE = "chest",
+    INVTYPE_WRIST = "wrist", INVTYPE_HAND = "gloves", INVTYPE_WAIST = "waist",
+    INVTYPE_LEGS = "legs", INVTYPE_FEET = "feet", INVTYPE_FINGER = "finger",
+    INVTYPE_TRINKET = "trinket", INVTYPE_RELIC = "relic", INVTYPE_WEAPON = "hands",
+    INVTYPE_WEAPONMAINHAND = "hands", INVTYPE_WEAPONOFFHAND = "hands",
+    INVTYPE_HOLDABLE = "hands", INVTYPE_2HWEAPON = "hands",
+}
+
+local bagNames = { "Backpack", "Bag_1", "Bag_2", "Bag_3", "Bag_4", "ReagentBag", "Keyring" }
+local function slotKey(bag, slot)
+    return bag .. ":" .. slot
+end
+
+local function readable(value)
+    return not canaccessvalue or canaccessvalue(value)
+end
+
+local function itemString(link)
+    if readable(link) and type(link) == "string" then return link:match("item:[%-:%d]+") end
+end
+
+local function itemID(link)
+    local value = itemString(link)
+    return value and tonumber(value:match("^item:(%d+)"))
+end
+
+local function hasSuffix(link)
+    local value = itemString(link)
+    local suffix = value and value:match("^item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([%-]?%d+)")
+    return (tonumber(suffix) or 0) ~= 0
+end
+
+local function requestItem(id)
+    if not pending[id] then
+        pending[id] = true
+        C_Item.RequestLoadItemDataByID(id)
+    end
+end
+
+local function describe(link)
+    local id = itemID(link)
+    if not id then return end
+    local cached = itemMeta[link]
+    if cached ~= nil then return cached or nil end
+    itemMeta[link] = false
+    local _, _, _, loc, _, class, subclass = C_Item.GetItemInfoInstant(id)
+    if not loc then
+        requestItem(id)
+        return
+    end
+    local group = groups[loc]
+    if not group then return end
+    local name, _, _, _, level = C_Item.GetItemInfo(link)
+    if not name then
+        requestItem(id)
+        return
+    end
+    local extra = ns.gearItems[id]
+    local side = UnitFactionGroup("player")
+    if extra and (extra[2] == "a" and side ~= "Alliance" or extra[2] == "h" and side ~= "Horde") then return end
+    local limit, max = C_Item.GetItemUniqueness(id)
+    local hand
+    if group == "hands" then
+        if loc == "INVTYPE_2HWEAPON" then hand = "two"
+        elseif loc == "INVTYPE_HOLDABLE" or loc == "INVTYPE_WEAPONOFFHAND" then hand = "off"
+        else hand = "main" end
+    end
+    local live, base
+    if hasSuffix(link) or not ns.gear[id] then
+        live = C_Item.GetItemStats(link)
+        if hasSuffix(link) and ns.gear[id] then
+            base = C_Item.GetItemStats("item:" .. id)
+            if not live or not base then return end
+        end
+    end
+    cached = {
+        id = id, slot = group, hand = hand, level = level, class = class, subclass = subclass,
+        unique = extra and extra[4] == 1,
+        limit = limit and limit ~= 0 and limit or extra and extra[5] ~= 0 and extra[5] or nil,
+        limitMax = max, live = live, base = base,
+    }
+    itemMeta[link] = cached
+    return cached
+end
+
+local function include(items, link, key, equipped)
+    local meta = describe(link)
+    if not meta then return end
+    if not equipped then
+        local playerLevel = UnitLevel("player")
+        if meta.level > playerLevel or not C_PlayerInfo.CanUseItem(meta.id) then return end
+        local prof = ns.prof.DRUID
+        local level
+        if meta.class == 2 then level = prof.weapon[meta.subclass] or math.huge end
+        if meta.class == 4 and meta.subclass >= 1 and meta.subclass <= 6 then
+            level = prof.armor[meta.subclass] or math.huge
+        end
+        if level and level > playerLevel then return end
+    end
+    items[#items + 1] = setmetatable({ link = link, key = key, equipped = equipped }, { __index = meta })
+end
+
+local function bagRecord(bag, slot)
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    if not readable(info) or not info or not readable(info.itemID) then return end
+    local link = readable(info.hyperlink) and info.hyperlink
+    if not link then link = C_Container.GetContainerItemLink(bag, slot) end
+    if itemID(link) then
+        local bound = info.isBound
+        if not readable(bound) then bound = nil end
+        return link, bound
+    end
+    return nil, nil, info.itemID ~= nil
+end
+
+local function scanBank()
+    local purchased, viewed = {}, {}
+    for _, kind in ipairs({ "Character", "Account" }) do
+        local bankType = Enum.BankType[kind]
+        if bankType and C_Bank.CanViewBank(bankType) then
+            local tabs = C_Bank.FetchPurchasedBankTabIDs(bankType)
+            if tabs and #tabs > 0 then
+                viewed[kind] = true
+                for _, bag in ipairs(tabs) do purchased[bag] = true end
+            end
+        end
+    end
+    for kind in pairs(viewed) do
+        for i = 1, 9 do
+            local id = Enum.BagIndex[kind .. "BankTab_" .. i]
+            if id and not purchased[id] then db.bank[id] = nil end
+        end
+    end
+    for bag in pairs(purchased) do
+        local slots = C_Container.GetContainerNumSlots(bag)
+        if slots and slots > 0 then
+            local tab, complete = {}, true
+            for slot = 1, slots do
+                local link, _, unresolved = bagRecord(bag, slot)
+                tab[slot] = link
+                if unresolved then complete = false end
+            end
+            if complete then db.bank[bag] = tab end
+        end
+    end
+end
+
+local function vendorValue(link, bound)
+    local key = itemString(link)
+    if bound ~= false or not key then return false end
+    if priceCache[key] ~= nil then return priceCache[key] end
+    local api = TSM_API
+    if not api or not api.ToItemString or not api.GetCustomPriceValue then return false end
+    local ok, item = pcall(api.ToItemString, link)
+    if not ok or not item then return false end
+    local marketOK, market = pcall(api.GetCustomPriceValue, "DBMarket", item)
+    local vendorOK, vendor = pcall(api.GetCustomPriceValue, "VendorSell", item)
+    local result = marketOK and vendorOK and Rules.vendorValue(market, vendor)
+    priceCache[key] = result
+    return result
+end
+
+local function anchor(icon, host, point, x, y)
+    icon:ClearAllPoints()
+    icon:SetPoint(point, host, point, x, y)
+end
+
+local function texture(host, path)
+    local icon = host:CreateTexture(nil, "OVERLAY", nil, 7)
+    icon:SetSize(13, 13)
+    icon:SetTexture(path)
+    return icon
+end
+
+local function paint(state)
+    local selected = ready and db.enabled and marks[state.key]
+    local upgrade = selected and itemString(selected.link) == itemString(state.link)
+    local trash = ready and db.enabled and vendorValue(state.link, state.bound)
+    if upgrade and not state.upgrade then
+        state.upgrade = texture(state.host, "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
+        anchor(state.upgrade, state.host, state.stock and "TOPLEFT" or "TOPRIGHT", state.stock and 1 or -1, -1)
+    end
+    if trash and not state.trash then
+        state.trash = texture(state.host, "Interface\\Icons\\INV_Misc_Coin_01")
+    end
+    if trash then
+        local below = not state.stock and upgrade
+        anchor(state.trash, state.host, below and "BOTTOMRIGHT" or "TOPRIGHT", -1, below and 1 or -1)
+    end
+    if state.upgrade then state.upgrade:SetShown(not not upgrade) end
+    if state.trash then state.trash:SetShown(not not trash) end
+end
+
+local function render(button, host, bag, slot, link, bound, isStock)
+    if not host then return end
+    local state = buttons[button]
+    if not state then
+        state = { host = host }
+        buttons[button] = state
+    end
+    state.key = bag and slot and slotKey(bag, slot)
+    state.link, state.bound = link, bound
+    state.bag, state.slot, state.stock = bag, slot, isStock
+    paint(state)
+end
+
+local function euiPaint(button, data)
+    local info, link = data.info, data.itemLink
+    local bound
+    if readable(info) and info then
+        if readable(info.isBound) then bound = info.isBound end
+        if not itemString(link) then link = info.hyperlink end
+        if bound == nil and itemString(link) and data.bag and data.slot and data.slot > 0 then
+            local live, liveBound = bagRecord(data.bag, data.slot)
+            if itemString(live) == itemString(link) then bound = liveBound end
+        end
+    end
+    render(button, button._textOverlay, data.bag, data.slot, link, bound)
+end
+
+local function stockPaint(container)
+    for _, button in container:EnumerateValidItems() do
+        local bag, slot = button:GetBagID(), button:GetID()
+        local link, bound = bagRecord(bag, slot)
+        render(button, button, bag, slot, link, bound, true)
+    end
+end
+
+local function installSurfaces()
+    if not ellesmere and EUI_Bags and EUI_Bags.RegisterItemOverlayIcon then
+        ellesmere = true
+        EUI_Bags.RegisterItemOverlayIcon(addonName, euiPaint)
+    end
+    local function hook(container)
+        if not container or stock[container] or not container.UpdateItems or not container.EnumerateValidItems then
+            return
+        end
+        stock[container] = true
+        hooksecurefunc(container, "UpdateItems", stockPaint)
+        if container:IsShown() then stockPaint(container) end
+    end
+    local containers = ContainerFrameContainer and ContainerFrameContainer.ContainerFrames
+    for _, container in ipairs(containers or {}) do hook(container) end
+    hook(ContainerFrameCombinedBags)
+end
+
+local function refresh()
+    if not ready then return end
+    itemMeta, priceCache, marks, marksByLink = {}, {}, {}, {}
+    if bankOpen then scanBank() end
+    if db.enabled and select(2, UnitClass("player")) == "DRUID" then
+        local items = {}
+        for slot = 1, 19 do include(items, GetInventoryItemLink("player", slot), "worn:" .. slot, true) end
+        for _, name in ipairs(bagNames) do
+            local bag = Enum.BagIndex[name]
+            if bag ~= nil then
+                for slot = 1, C_Container.GetContainerNumSlots(bag) do
+                    include(items, bagRecord(bag, slot), slotKey(bag, slot), false)
+                end
+            end
+        end
+        for bag, tab in pairs(db.bank) do
+            for slot, link in pairs(tab) do include(items, link, slotKey(bag, slot), false) end
+        end
+        table.sort(items, function(a, b) return a.key < b.key end)
+        local mode = Scoring.mode(UnitLevel("player"), ForeverBiSCharDB and ForeverBiSCharDB.gearWeights)
+        local winners = Rules.select(items, Scoring.specs, function(item, spec)
+            return Scoring.score(item, spec, mode)
+        end)
+        for _, item in ipairs(items) do
+            local specs = winners[item.key]
+            if specs then
+                marks[item.key] = { link = item.link, specs = specs }
+                local link = itemString(item.link)
+                local byLink = marksByLink[link] or {}
+                for _, spec in ipairs(specs) do byLink[spec] = true end
+                marksByLink[link] = byLink
+            end
+        end
+    end
+    for _, state in pairs(buttons) do
+        if state.stock then state.link, state.bound = bagRecord(state.bag, state.slot) end
+        paint(state)
+    end
+end
+
+local function schedule()
+    if queued or not ready then return end
+    queued = true
+    C_Timer.After(0.15, function()
+        queued = false
+        installSurfaces()
+        refresh()
+    end)
+end
+
+local function tooltipCleared(tooltip)
+    markedTips[tooltip] = nil
+end
+
+TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
+    if not ready or not db.enabled or (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip) then return end
+    local _, link = tooltip:GetItem()
+    local key = itemString(link)
+    if not key or markedTips[tooltip] == key then return end
+    local state = buttons[tooltip:GetOwner()]
+    local specs
+    if state and itemString(state.link) == key then
+        local selected = marks[state.key]
+        specs = selected and itemString(selected.link) == key and selected.specs
+        if vendorValue(link, state.bound) then
+            tooltip:AddLine("Vendor value: TSM market is within 10% above vendor sell or lower.", 1, 0.75, 0.35, true)
+        end
+    elseif not state and marksByLink[key] then
+        specs = {}
+        for _, spec in ipairs(Scoring.specs) do
+            if marksByLink[key][spec] then specs[#specs + 1] = spec end
+        end
+    end
+    if specs then tooltip:AddLine("Best owned: " .. table.concat(specs, ", "), 0.5, 1, 0.55, true) end
+    markedTips[tooltip] = key
+end)
+GameTooltip:HookScript("OnTooltipCleared", tooltipCleared)
+ItemRefTooltip:HookScript("OnTooltipCleared", tooltipCleared)
+
+SLASH_FOREVERUPGRADES1 = "/foreverupgrades"
+SLASH_FOREVERUPGRADES2 = "/fup"
+SlashCmdList.FOREVERUPGRADES = function(message)
+    if not ready then return end
+    local command = (message or ""):match("^%s*(%S*)"):lower()
+    if command == "toggle" or command == "" then
+        db.enabled = not db.enabled
+        print(addonName .. (db.enabled and " enabled." or " disabled."))
+    elseif command == "refresh" then
+        print(addonName .. (bankOpen and " refreshing." or " refreshing with the last scanned bank."))
+    else
+        print("/fup toggle | /fup refresh")
+        return
+    end
+    schedule()
+end
+
+for _, event in ipairs({
+    "ADDON_LOADED", "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED",
+    "PLAYER_LEVEL_UP", "PLAYER_TALENT_UPDATE", "ITEM_DATA_LOAD_RESULT", "BANKFRAME_OPENED",
+    "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED",
+    "BAG_CONTAINER_UPDATE", "BANK_TABS_CHANGED", "SKILL_LINES_CHANGED",
+}) do
+    frame:RegisterEvent(event)
+end
+frame:SetScript("OnEvent", function(_, event, arg, success)
+    if event == "ADDON_LOADED" and arg == addonName then
+        ForeverUpgradesDB = ForeverUpgradesDB or {}
+        db = ForeverUpgradesDB
+        db.bank = db.bank or {}
+        if db.enabled == nil then db.enabled = true end
+    elseif event == "PLAYER_LOGIN" then
+        ready = true
+    elseif event == "BANKFRAME_OPENED" then
+        bankOpen = true
+    elseif event == "BANKFRAME_CLOSED" then
+        bankOpen = false
+    elseif event == "ITEM_DATA_LOAD_RESULT" then
+        if not arg or not pending[arg] then return end
+        pending[arg] = nil
+        if not success then return end
+    end
+    schedule()
+end)
