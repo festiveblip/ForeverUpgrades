@@ -6,6 +6,11 @@ local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
 local buttons = setmetatable({}, { __mode = "k" })
 local stock = setmetatable({}, { __mode = "k" })
 local markedTips = setmetatable({}, { __mode = "k" })
+local specIcons = {
+    Balance = "Interface\\Icons\\Spell_Nature_StarFall",
+    ["Feral Cat"] = "Interface\\Icons\\Ability_Druid_CatForm",
+    ["Feral Bear"] = "Interface\\Icons\\Ability_Racial_BearForm",
+}
 
 local groups = {
     INVTYPE_HEAD = "head", INVTYPE_NECK = "neck", INVTYPE_SHOULDER = "shoulder",
@@ -176,29 +181,54 @@ local function anchor(icon, host, point, x, y)
     icon:SetPoint(point, host, point, x, y)
 end
 
-local function texture(host, path)
-    local icon = host:CreateTexture(nil, "OVERLAY", nil, 7)
-    icon:SetSize(13, 13)
-    icon:SetTexture(path)
-    return icon
+local function paintSpecs(state, specs)
+    local badges = state.badges
+    if not specs and not badges then return end
+    if not badges then
+        badges = {}
+        state.badges = badges
+    end
+    local count = specs and #specs or 0
+    if count > 0 then
+        local size = math.min(10, math.floor((state.host:GetWidth() - count - 1) / count))
+        if size < 3 then size = 5 end
+        for i, spec in ipairs(specs) do
+            local badge = badges[i]
+            if not badge then
+                local border = state.host:CreateTexture(nil, "OVERLAY", nil, 6)
+                local icon = state.host:CreateTexture(nil, "OVERLAY", nil, 7)
+                border:SetColorTexture(0.04, 0.04, 0.04, 1)
+                icon:SetPoint("TOPLEFT", border, "TOPLEFT", 1, -1)
+                icon:SetPoint("BOTTOMRIGHT", border, "BOTTOMRIGHT", -1, 1)
+                badge = { border = border, icon = icon }
+                badges[i] = badge
+            end
+            badge.border:SetSize(size, size)
+            anchor(badge.border, state.host, "BOTTOM", (i - (count + 1) / 2) * (size + 1), 1)
+            badge.icon:SetTexture(specIcons[spec])
+        end
+    end
+    for i, badge in ipairs(badges) do
+        badge.border:SetShown(i <= count)
+        badge.icon:SetShown(i <= count)
+    end
 end
 
 local function paint(state)
     local selected = ready and db.enabled and marks[state.key]
-    local upgrade = selected and itemString(selected.link) == itemString(state.link)
+    local specs = selected and itemString(selected.link) == itemString(state.link) and selected.specs
     local trash = ready and db.enabled and vendorValue(state.link, state.bound)
-    if upgrade and not state.upgrade then
-        state.upgrade = texture(state.host, "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
-        anchor(state.upgrade, state.host, state.stock and "TOPLEFT" or "TOPRIGHT", state.stock and 1 or -1, -1)
-    end
+    paintSpecs(state, specs)
     if trash and not state.trash then
-        state.trash = texture(state.host, "Interface\\Icons\\INV_Misc_Coin_01")
+        state.trash = state.host:CreateTexture(nil, "OVERLAY", nil, 7)
+        state.trash:SetPoint("TOPRIGHT", state.host, "TOPRIGHT", -1, -1)
+        state.trash:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
     end
     if trash then
-        local below = not state.stock and upgrade
-        anchor(state.trash, state.host, below and "BOTTOMRIGHT" or "TOPRIGHT", -1, below and 1 or -1)
+        local height = state.host:GetHeight()
+        local size = specs and height > 0 and math.max(1, math.min(13, height - 12)) or 13
+        state.trash:SetSize(size, size)
     end
-    if state.upgrade then state.upgrade:SetShown(not not upgrade) end
     if state.trash then state.trash:SetShown(not not trash) end
 end
 

@@ -22,11 +22,14 @@ C_Container = {
     end,
 }
 C_Item = {
-    GetItemInfoInstant = function() return nil, nil, nil, "INVTYPE_HEAD", nil, 4, 2 end,
+    GetItemInfoInstant = function(id)
+        return nil, nil, nil, id == 900004 and "INVTYPE_CHEST" or "INVTYPE_HEAD", nil, 4, 2
+    end,
     GetItemInfo = function() return "Hat", nil, nil, nil, 1 end,
     GetItemUniqueness = function() return 0, 0 end,
     GetItemStats = function(link)
         local power = tonumber(link:match(":(%d+)$"))
+        if power == 900004 then return { ITEM_MOD_SPELL_POWER_SHORT = 10 } end
         return { ITEM_MOD_AGILITY_SHORT = power, ITEM_MOD_INTELLECT_SHORT = power }
     end,
 }
@@ -62,20 +65,34 @@ local function event(name, ...)
     for _, callback in ipairs(batch) do callback() end
 end
 
-local function button()
-    local host = { icons = {} }
+local function button(height)
+    local host = { icons = {}, GetWidth = function() return 32 end, GetHeight = function() return height or 32 end }
     function host:CreateTexture()
         local icon = {}
         self.icons[#self.icons + 1] = icon
-        icon.SetSize, icon.ClearAllPoints, icon.SetTexture = function() end, function() end, function() end
-        icon.SetPoint = function(object, point) object.point = point end
+        icon.ClearAllPoints, icon.SetColorTexture = function() end, function() end
+        icon.SetSize = function(object, size) object.size = size end
+        icon.SetTexture = function(object, path) object.name = path:match("[^\\]+$") end
+        icon.SetPoint = function(object, point, _, _, x) object.point, object.x = point, x end
         icon.SetShown = function(object, show) object.shown = show end
         return icon
     end
     return { _textOverlay = host }, host.icons
 end
 
+local function shown(icons)
+    local names = {}
+    for _, icon in ipairs(icons) do
+        if icon.shown and icon.name then names[#names + 1] = icon.name end
+    end
+    return table.concat(names, ",")
+end
+
+local druidIcons = "Spell_Nature_StarFall,Ability_Druid_CatForm,Ability_Racial_BearForm"
+local coin = "INV_Misc_Coin_01"
 local stockButton, stockIcons = button()
+stockButton.GetWidth = stockButton._textOverlay.GetWidth
+stockButton.GetHeight = stockButton._textOverlay.GetHeight
 stockButton.CreateTexture = function(self, ...) return self._textOverlay:CreateTexture(...) end
 stockButton.GetBagID = function() return 0 end
 stockButton.GetID = function() return 1 end
@@ -90,25 +107,26 @@ local files = {
 }
 for _, file in ipairs(files) do assert(loadfile("ForeverUpgrades/" .. file))("ForeverUpgrades", ns) end
 
-worn[1], bags[0][1], bags[6][1] = 900001, 900002, 900003
+worn[1], bags[0][1], bags[6][1], bags[0][2] = 900001, 900002, 900003, 900004
 event("ADDON_LOADED", "ForeverUpgrades")
 event("PLAYER_LOGIN")
 local bagButton, bagIcons = button()
 overlay(bagButton, { bag = 0, slot = 1, info = C_Container.GetContainerItemInfo(0, 1) })
-assert(#bagIcons == 2 and bagIcons[1].shown and bagIcons[2].shown, "bag winner and vendor marker")
-assert(bagIcons[1].point == "TOPRIGHT" and bagIcons[2].point == "BOTTOMRIGHT",
+assert(shown(bagIcons) == druidIcons .. "," .. coin, "bag winner and vendor marker")
+assert(bagIcons[1].point == "BOTTOM" and bagIcons[3].point == "BOTTOM" and bagIcons[5].point == "BOTTOM"
+    and bagIcons[1].x < bagIcons[3].x and bagIcons[3].x < bagIcons[5].x and bagIcons[7].point == "TOPRIGHT",
     "Ellesmere winner avoids the item level and leaves the vendor marker visible")
 ContainerFrameCombinedBags:UpdateItems()
-assert(stockIcons[2].shown, "stock bag post-hook paints the same winner")
-assert(stockIcons[2].point == "TOPLEFT" and stockIcons[1].point == "TOPRIGHT", "stock anchors are unchanged")
+assert(shown(stockIcons) == coin .. "," .. druidIcons, "stock bag post-hook paints the same winner")
+assert(stockIcons[1].point == "TOPRIGHT" and stockIcons[2].point == "BOTTOM", "stock markers stay separated")
 
 playerBank = true
 event("BANKFRAME_OPENED")
-assert(not bagIcons[1].shown and bagIcons[2].shown, "bank item outranks bag")
-assert(bagIcons[2].point == "TOPRIGHT", "vendor marker returns to the top when the winner changes")
-local bankButton, bankIcons = button()
+assert(shown(bagIcons) == coin and not bagIcons[1].shown, "bank item outranks bag")
+local bankButton, bankIcons = button(20)
 overlay(bankButton, { bag = 6, slot = 1, info = C_Container.GetContainerItemInfo(6, 1) })
-assert(#bankIcons == 2 and bankIcons[1].shown, "bank winner")
+assert(shown(bankIcons) == druidIcons .. "," .. coin, "bank winner")
+assert(bankIcons[1].size + bankIcons[7].size + 2 <= 20, "coin fits above the badges on a short icon")
 
 local lines = {}
 GameTooltip.GetOwner = function() return bankButton end
@@ -122,9 +140,12 @@ assert(lines[2] == "Best owned: Balance, Feral Cat, Feral Bear")
 playerBank = false
 event("BANKFRAME_CLOSED")
 assert(ForeverUpgradesDB.bank[6][1] == "item:900003" and not bagIcons[1].shown)
+overlay(bankButton, { bag = 0, slot = 2, info = C_Container.GetContainerItemInfo(0, 2) })
+assert(shown(bankIcons) == "Spell_Nature_StarFall," .. coin and bankIcons[1].x == 0
+    and not bankIcons[3].shown and not bankIcons[5].shown, "reused button shows only the Balance badge")
 overlay(bankButton, { bag = 6, slot = 1 })
-assert(not bankIcons[1].shown and not bankIcons[2].shown, "empty reused bank button")
+assert(shown(bankIcons) == "" and not bankIcons[1].shown, "empty reused bank button")
 TSM_API = nil
 event("BAG_UPDATE_DELAYED")
-assert(not bagIcons[2].shown, "no TSM hides vendor marker")
+assert(shown(bagIcons) == "", "no TSM hides vendor marker")
 print("Mock runtime: Ellesmere/stock bags, bank cache, tooltip, recycling and missing TSM passed")

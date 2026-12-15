@@ -2,7 +2,7 @@
 
 For **WoW: Forever 1.60.1**. Unzip into `World of Warcraft/<Forever client>/Interface/AddOns`. The AddOns directory should contain `ForeverUpgrades/ForeverUpgrades.toc`. Enable ForeverUpgrades and reload; open your bank once to build the per-character inventory snapshot.
 
-- **Gold star, top left:** the bag or bank copy is part of the highest-scoring gear you own for Balance, Feral Cat, or Feral Bear. Hover to see the spec names. Equipped gear is part of the comparison, and equipped copies win ties. The addon compares two compatible rings or trinkets and compares two-handers against legal one-hand/off-hand combinations. It never equips, moves, or sells anything.
+- **Spec icons along the bottom:** a bag or bank item gets a Starfall icon for Balance, a Cat Form icon for Feral Cat, and a Bear Form icon for Feral Bear. It shows one icon for each spec whose highest-scoring owned gear includes that copy. Hover to see the spec names. Equipped gear is part of the comparison, and equipped copies win ties. The addon compares two compatible rings or trinkets and compares two-handers against legal one-hand/off-hand combinations. It never equips, moves, or sells anything.
 - **Coin, top right:** an unbound item has a positive TSM `DBMarket` at or below 110% of its positive `VendorSell` value. The tooltip explains the marker. No usable TSM prices means no coin; it is not a sale recommendation and does not flag high-value items.
 - `/fup toggle` switches both marks and tooltip lines on/off. `/fup refresh` rescores with the current weights and latest accessible bank contents. Closing the bank retains the last scanned contents; reopen it after bank changes made on another character.
 
