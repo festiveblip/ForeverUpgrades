@@ -33,7 +33,7 @@ C_Item = {
         return { ITEM_MOD_AGILITY_SHORT = power, ITEM_MOD_INTELLECT_SHORT = power }
     end,
 }
-C_PlayerInfo = { CanUseItem = function() return true end }
+C_PlayerInfo = { CanUseItem = function(id) return id ~= 900006 end }
 GetInventoryItemLink = function(_, slot) return worn[slot] and "item:" .. worn[slot] end
 UnitClass = function() return "Druid", "DRUID" end
 UnitLevel = function() return 60 end
@@ -44,10 +44,11 @@ TSM_API = {
 }
 EUI_Bags = { RegisterItemOverlayIcon = function(_, callback) overlay = callback end }
 hooksecurefunc = function(object, method, callback)
+    if type(object) == "string" then object, method, callback = _G, object, method end
     local original = object[method]
-    object[method] = function(self)
-        original(self)
-        callback(self)
+    object[method] = function(...)
+        original(...)
+        callback(...)
     end
 end
 local tipUpdate
@@ -104,6 +105,7 @@ ContainerFrameCombinedBags = {
 
 local files = {
     "Data/Gear.lua", "Data/GearSources.lua", "Data/HelperGear.lua", "Rules.lua", "Scoring.lua", "Addon.lua",
+    "Surfaces.lua",
 }
 for _, file in ipairs(files) do assert(loadfile("ForeverUpgrades/" .. file))("ForeverUpgrades", ns) end
 
@@ -149,3 +151,84 @@ TSM_API = nil
 event("BAG_UPDATE_DELAYED")
 assert(shown(bagIcons) == "", "no TSM hides vendor marker")
 print("Mock runtime: Ellesmere/stock bags, bank cache, tooltip, recycling and missing TSM passed")
+
+local function surface()
+    local wrapper, icons = button()
+    local host = wrapper._textOverlay
+    host.IsShown = function() return true end
+    host.GetID = function() return 1 end
+    return host, icons
+end
+
+local rollButton, rollIcons = surface()
+local roll = { IconFrame = rollButton }
+local rollLinks = { "item:900005", "item:900003", "item:900006" }
+_G.GetLootRollItemLink = function(id) return rollLinks[id] end
+_G.GetLootRollItemInfo = function() return nil, nil, nil, nil, true end
+GroupLootFrame_SetupItemDisplay = function() end
+LootFrameItemElementMixin = { Init = function() end }
+local lootButton, lootIcons = surface()
+local lootRow = { Item = lootButton, Init = LootFrameItemElementMixin.Init }
+lootButton.GetParent = function() return lootRow end
+SetItemButtonQuality = function() end
+MerchantFrameItem_UpdateQuality = function() end
+local merchantButton, merchantIcons = surface()
+local questButton, questIcons = surface()
+_G.QuestInfoFrame = { rewardsFrame = { RewardButtons = { questButton } } }
+questButton.objectType, questButton.type = "item", "choice"
+_G.GetQuestItemLink = function(kind, id) if kind == "choice" and id == 1 then return rollLinks[1] end end
+QuestInfo_Display = function() end
+local mailButton, mailIcons = surface()
+local attachmentButton, attachmentIcons = surface()
+_G.MailItem1Button, _G.INBOXITEMS_TO_DISPLAY = mailButton, 1
+mailButton.index, mailButton.itemCount = 3, 1
+InboxFrame = { openMailID = 3, Update = function() end, IsVisible = function() return false end }
+OpenMailFrame = { OpenMailAttachments = { attachmentButton }, Update = InboxFrame.Update,
+    IsVisible = InboxFrame.IsVisible }
+_G.GetInboxHeaderInfo = function(index)
+    if index == 3 then
+        return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, rollLinks[1]
+    end
+end
+_G.GetInboxItemLink = function(index, id) if index == 3 and id == 1 then return rollLinks[1] end end
+local tradeButton, tradeIcons = surface()
+_G.TradeRecipientItem1ItemButton = tradeButton
+TradeFrame_UpdateTargetItem = function() end
+_G.GetTradeTargetItemLink = function(id) if id == 1 then return rollLinks[1] end end
+event("ADDON_LOADED", "Blizzard_MailFrame")
+
+local function showRoll(id)
+    roll.rollID = id
+    GroupLootFrame_SetupItemDisplay(roll)
+end
+showRoll(1)
+assert(shown(rollIcons) == druidIcons, "better loot roll shows all specs")
+showRoll(2)
+assert(shown(rollIcons) == "", "tie with cached bank gear is not a prospective upgrade")
+showRoll(3)
+assert(shown(rollIcons) == "", "cannot use prospective gear")
+showRoll(1)
+GameTooltip.GetOwner = function() return roll end
+GameTooltip.GetItem = function() return "Hat", rollLinks[1] end
+tipUpdate(GameTooltip)
+assert(lines[3] == "Would be best owned: Balance, Feral Cat, Feral Bear")
+SetItemButtonQuality(lootButton, 2, rollLinks[1])
+assert(shown(lootIcons) == druidIcons, "prospective loot row")
+SetItemButtonQuality(lootButton, nil, nil)
+assert(shown(lootIcons) == "", "recycled loot row clears the badges")
+MerchantFrameItem_UpdateQuality({ ItemButton = merchantButton }, rollLinks[1])
+assert(shown(merchantIcons) == druidIcons, "prospective merchant tile")
+QuestInfo_Display()
+assert(shown(questIcons) == druidIcons, "quest choice uses the item API")
+InboxFrame:Update()
+OpenMailFrame:Update()
+assert(shown(mailIcons) == druidIcons and shown(attachmentIcons) == druidIcons, "mail markers")
+TradeFrame_UpdateTargetItem(1)
+assert(shown(tradeIcons) == druidIcons, "incoming trade markers")
+_G.TRADE_ENCHANT_SLOT = 1
+TradeFrame_UpdateTargetItem(1)
+assert(shown(tradeIcons) == "", "trade enchant slot does not acquire gear")
+bags[0][1] = 900005
+event("BAG_UPDATE_DELAYED")
+assert(shown(rollIcons) == "" and shown(merchantIcons) == "", "visible offers rescore after acquisition")
+print("Mock runtime: prospective roll, loot, merchant, quest, mail, and incoming trade markers passed")

@@ -6,7 +6,9 @@ For **WoW: Forever 1.60.1**. Unzip into `World of Warcraft/<Forever client>/Inte
 - **Coin, top right:** an unbound item has a positive TSM `DBMarket` at or below 110% of its positive `VendorSell` value. The tooltip explains the marker. No usable TSM prices means no coin; it is not a sale recommendation and does not flag high-value items.
 - `/fup toggle` switches both marks and tooltip lines on/off. `/fup refresh` rescores with the current weights and latest accessible bank contents. Closing the bank retains the last scanned contents; reopen it after bank changes made on another character.
 
-The bag/bank overlay uses the EllesmereUI v10.1.4 painter API (suite or standalone). With no Ellesmere bag painter, the addon falls back to Blizzard's standard **bag** buttons; it does not paint the stock bank, character pane, or other add-ons' item buttons.
+The bag/bank overlay uses the EllesmereUI v10.1.4 painter API (suite or standalone). With no Ellesmere bag painter, the addon falls back to Blizzard's standard **bag** buttons; it does not paint the stock bank or character pane.
+
+Loot rolls, the loot window, merchants and buyback, quest item rewards, the first item shown on an inbox row, open-mail attachments, and incoming trade slots show specs for gear that **would be best owned** if acquired. Each offer is compared separately against equipped gear, bags, and the last scanned bank. Unusable items are not marked as upgrades. Vendor coins on these panels are limited to loot known to remain unbound and incoming tradable items; the coin does not assess merchant or buyback prices.
 
 ## Scoring
 

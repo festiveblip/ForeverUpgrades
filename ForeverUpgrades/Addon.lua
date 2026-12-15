@@ -3,7 +3,9 @@ local Rules, Scoring = ns.Rules, ns.Scoring
 local frame = CreateFrame("Frame")
 local db, bankOpen, queued, ready, ellesmere
 local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
+local ownedBySlot, prospects, scoringMode = {}, {}
 local buttons = setmetatable({}, { __mode = "k" })
+local tooltipOwners = setmetatable({}, { __mode = "kv" })
 local stock = setmetatable({}, { __mode = "k" })
 local markedTips = setmetatable({}, { __mode = "k" })
 local specIcons = {
@@ -116,6 +118,28 @@ local function include(items, link, key, equipped)
     items[#items + 1] = setmetatable({ link = link, key = key, equipped = equipped }, { __index = meta })
 end
 
+local function score(item, spec)
+    return Scoring.score(item, spec, scoringMode)
+end
+
+local function prospectiveSpecs(link)
+    local key = itemString(link)
+    if not key or not scoringMode then return end
+    if prospects[key] ~= nil then return prospects[key] or nil end
+    local candidates = {}
+    include(candidates, link, "candidate", false)
+    local candidate = candidates[1]
+    if candidate then
+        local pool = ownedBySlot[candidate.slot] or {}
+        pool[#pool + 1] = candidate
+        prospects[key] = Rules.select(pool, Scoring.specs, score).candidate or false
+        pool[#pool] = nil
+    else
+        prospects[key] = false
+    end
+    return prospects[key] or nil
+end
+
 local function bagRecord(bag, slot)
     local info = C_Container.GetContainerItemInfo(bag, slot)
     if not readable(info) or not info or not readable(info.itemID) then return end
@@ -214,9 +238,14 @@ local function paintSpecs(state, specs)
     end
 end
 
+local function specsForState(state)
+    if state.prospective then return prospectiveSpecs(state.link) end
+    local selected = marks[state.key]
+    return selected and itemString(selected.link) == itemString(state.link) and selected.specs
+end
+
 local function paint(state)
-    local selected = ready and db.enabled and marks[state.key]
-    local specs = selected and itemString(selected.link) == itemString(state.link) and selected.specs
+    local specs = ready and db.enabled and specsForState(state)
     local trash = ready and db.enabled and vendorValue(state.link, state.bound)
     paintSpecs(state, specs)
     if trash and not state.trash then
@@ -230,6 +259,25 @@ local function paint(state)
         state.trash:SetSize(size, size)
     end
     if state.trash then state.trash:SetShown(not not trash) end
+end
+
+function ns.PaintAcquisition(button, link, bound, owner, icon)
+    if not button then return end
+    local state = buttons[button]
+    if not state then
+        if not itemString(link) then return end
+        local host = button
+        if icon then
+            host = CreateFrame("Frame", nil, button)
+            host:SetAllPoints(icon)
+            host:SetFrameLevel(button:GetFrameLevel() + 1)
+        end
+        state = { host = host, prospective = true }
+        buttons[button] = state
+    end
+    if owner then tooltipOwners[owner] = button end
+    state.link, state.bound = link, bound
+    paint(state)
 end
 
 local function render(button, host, bag, slot, link, bound, isStock)
@@ -268,6 +316,7 @@ local function stockPaint(container)
 end
 
 local function installSurfaces()
+    ns.HookAcquisitionSurfaces()
     if not ellesmere and EUI_Bags and EUI_Bags.RegisterItemOverlayIcon then
         ellesmere = true
         EUI_Bags.RegisterItemOverlayIcon(addonName, euiPaint)
@@ -288,6 +337,7 @@ end
 local function refresh()
     if not ready then return end
     itemMeta, priceCache, marks, marksByLink = {}, {}, {}, {}
+    ownedBySlot, prospects, scoringMode = {}, {}, nil
     if bankOpen then scanBank() end
     if db.enabled and select(2, UnitClass("player")) == "DRUID" then
         local items = {}
@@ -304,11 +354,12 @@ local function refresh()
             for slot, link in pairs(tab) do include(items, link, slotKey(bag, slot), false) end
         end
         table.sort(items, function(a, b) return a.key < b.key end)
-        local mode = Scoring.mode(UnitLevel("player"), ForeverBiSCharDB and ForeverBiSCharDB.gearWeights)
-        local winners = Rules.select(items, Scoring.specs, function(item, spec)
-            return Scoring.score(item, spec, mode)
-        end)
+        scoringMode = Scoring.mode(UnitLevel("player"), ForeverBiSCharDB and ForeverBiSCharDB.gearWeights)
+        local winners = Rules.select(items, Scoring.specs, score)
         for _, item in ipairs(items) do
+            local pool = ownedBySlot[item.slot] or {}
+            ownedBySlot[item.slot] = pool
+            pool[#pool + 1] = item
             local specs = winners[item.key]
             if specs then
                 marks[item.key] = { link = item.link, specs = specs }
@@ -344,11 +395,11 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
     local _, link = tooltip:GetItem()
     local key = itemString(link)
     if not key or markedTips[tooltip] == key then return end
-    local state = buttons[tooltip:GetOwner()]
+    local owner = tooltip:GetOwner()
+    local state = buttons[owner] or buttons[tooltipOwners[owner]]
     local specs
     if state and itemString(state.link) == key then
-        local selected = marks[state.key]
-        specs = selected and itemString(selected.link) == key and selected.specs
+        specs = specsForState(state)
         if vendorValue(link, state.bound) then
             tooltip:AddLine("Vendor value: TSM market is within 10% above vendor sell or lower.", 1, 0.75, 0.35, true)
         end
@@ -358,7 +409,10 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
             if marksByLink[key][spec] then specs[#specs + 1] = spec end
         end
     end
-    if specs then tooltip:AddLine("Best owned: " .. table.concat(specs, ", "), 0.5, 1, 0.55, true) end
+    if specs then
+        local label = state and state.prospective and "Would be best owned: " or "Best owned: "
+        tooltip:AddLine(label .. table.concat(specs, ", "), 0.5, 1, 0.55, true)
+    end
     markedTips[tooltip] = key
 end)
 GameTooltip:HookScript("OnTooltipCleared", tooltipCleared)
