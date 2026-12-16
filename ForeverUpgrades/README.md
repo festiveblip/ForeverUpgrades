@@ -11,6 +11,10 @@ The bag/bank overlay uses the EllesmereUI v10.1.4 painter API (suite or standalo
 
 Loot rolls, the loot window, merchants and buyback, quest item rewards, the first item shown on an inbox row, open-mail attachments, and incoming trade slots show specs for gear that would improve the comparison setup if acquired. Each offer is compared as a new copy. Unusable items are not marked as upgrades. Vendor coins on these panels are limited to loot known to remain unbound and incoming tradable items; the coin does not assess merchant or buyback prices.
 
+Use `/fup dungeons` (or `/fup dg`) and select a dungeon or raid to see upgrades grouped by boss. Hover an item for its normal tooltip. Each icon and gain reflects the corresponding configured Forever Leveling BiS (FLB) comparison, as if you acquired a new copy. The browser requires FLB; it updates as item data loads.
+
+The browser combines FLB's named dungeon/raid drop sources for known item IDs with confirmed Forever drops from the bundled ForeverDB loot snapshot, including explicitly identified instance trash. It does not assume Classic drop tables or list unconfirmed clues, so an instance with incomplete source data may omit drops.
+
 ## Scoring
 
 The multi-spec tooltip headed **Forever Leveling BiS** comes from Thunder's addon, not edlsh's **ForeverBiS**. With Forever Leveling BiS API v4 or newer, ForeverUpgrades uses [`GetGain`](https://github.com/thunder426/ForeverLevelingBiS-API) for the first configured line for each of Balance, Feral Cat, and Feral Bear. FLB chooses the comparison gear (equipped, bags, bank, or equipment set) and handles paired slots, effects, and set bonuses. Select the scope and specs you want in FLB's tooltip settings. The original item link is passed through with its suffix intact.
@@ -21,4 +25,4 @@ edlsh's ForeverBiS v3.10.0 does not publish rankings or a multi-spec tracking se
 
 This is an item-score comparison, not a simulator: it does not optimize full-set bonuses or stat caps, enchantment effects on ordinary items, or special effects absent from its dataset. It does not reproduce all of ForeverBiS's source and pick logic. Bank items that cannot currently be read or equipped cannot be reliably ranked; first visit the bank and refresh if the client is still loading item data.
 
-**Data from ForeverDB.net (https://foreverdb.net)** — pinned to edlsh's v3.10.0 bundled snapshot, client build 1.60.1.71346, ForeverDB data version 2026-12-11.9e8e42fc, ForeverDB Helper 1.11.0. `Data/Gear.lua`, `Data/GearSources.lua`, and `Data/HelperGear.lua` (upstream Helper/Gear.lua) are shipped unchanged. See `Data/LICENSE.txt`, `Data/NOTICE.txt`, and `Data/COPYING.txt` for GPL-3.0 and attribution terms. ForeverUpgrades source is distributed under GPL-3.0.
+**Data from ForeverDB.net (https://foreverdb.net)** — pinned to edlsh's v3.10.0 bundled snapshot, client build 1.60.1.71346, ForeverDB data version 2026-12-11.9e8e42fc, ForeverDB Helper 1.11.0. `Data/Gear.lua`, `Data/GearSources.lua`, `Data/Loot.lua`, and `Data/HelperGear.lua` (upstream Helper/Gear.lua) are shipped unchanged. See `Data/LICENSE.txt`, `Data/NOTICE.txt`, and `Data/COPYING.txt` for GPL-3.0 and attribution terms. ForeverUpgrades source is distributed under GPL-3.0.

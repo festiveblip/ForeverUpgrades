@@ -3,6 +3,11 @@ local Scoring = {}
 ns.Scoring = Scoring
 
 Scoring.specs = { "Balance", "Feral Cat", "Feral Bear" }
+Scoring.icons = {
+    Balance = "Interface\\Icons\\Spell_Nature_StarFall",
+    ["Feral Cat"] = "Interface\\Icons\\Ability_Druid_CatForm",
+    ["Feral Bear"] = "Interface\\Icons\\Ability_Racial_BearForm",
+}
 
 local tooltipSpecs = { balance = "Balance", feral = "Feral Cat", bear = "Feral Bear" }
 

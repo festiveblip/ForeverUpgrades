@@ -107,8 +107,8 @@ ContainerFrameCombinedBags = {
 }
 
 local files = {
-    "Data/Gear.lua", "Data/GearSources.lua", "Data/HelperGear.lua", "Rules.lua", "Scoring.lua", "Addon.lua",
-    "Surfaces.lua",
+    "Data/Gear.lua", "Data/GearSources.lua", "Data/Loot.lua", "Data/HelperGear.lua", "Rules.lua", "Scoring.lua",
+    "DungeonLoot.lua", "Dungeons.lua", "Addon.lua", "Surfaces.lua",
 }
 _G.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "Spell Damage"
 _G.ITEM_MOD_SPELL_HEALING_DONE_SHORT = "Spell Healing"

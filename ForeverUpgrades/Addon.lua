@@ -9,11 +9,7 @@ local buttons = setmetatable({}, { __mode = "k" })
 local tooltipOwners = setmetatable({}, { __mode = "kv" })
 local stock = setmetatable({}, { __mode = "k" })
 local markedTips = setmetatable({}, { __mode = "k" })
-local specIcons = {
-    Balance = "Interface\\Icons\\Spell_Nature_StarFall",
-    ["Feral Cat"] = "Interface\\Icons\\Ability_Druid_CatForm",
-    ["Feral Bear"] = "Interface\\Icons\\Ability_Racial_BearForm",
-}
+local specIcons = Scoring.icons
 
 local groups = {
     INVTYPE_HEAD = "head", INVTYPE_NECK = "neck", INVTYPE_SHOULDER = "shoulder",
@@ -495,6 +491,7 @@ local function refresh()
         if state.stock then state.link, state.bound = bagRecord(state.bag, state.slot) end
         paint(state)
     end
+    ns.Dungeons.refresh(scoringAPI, scoringLines)
 end
 
 local function schedule()
@@ -643,8 +640,11 @@ SlashCmdList.FOREVERUPGRADES = function(message)
     elseif command == "debug" then
         debugItem(args)
         return
+    elseif command == "dungeons" or command == "dg" then
+        ns.Dungeons.toggle(args, scoringAPI, scoringLines)
+        return
     else
-        print(versionLabel() .. " — /fup toggle | /fup refresh | /fup status | /fup debug <item link>")
+        print(versionLabel() .. " — /fup toggle | /fup refresh | /fup status | /fup debug <item link> | /fup dungeons")
         return
     end
     schedule()
