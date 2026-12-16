@@ -30,7 +30,7 @@ local wings = {
     },
     stratholme = {
         { "Live (Main Gate)", "58-60", { 10558, 10808, 11032, 10997, 10811, 10813, 10812, 11120, 11058, 10516,
-            16101, "Sothos and Jarien's Heirlooms" } },
+            16101, 10393, 11143, "Sothos and Jarien's Heirlooms" } },
         { "Undead (Service Entrance)", "58-60", { 10436, 10437, 10438, 10435, 10439, 10440, 11121, 10809 } },
     },
     ["blackrock spire"] = {
@@ -45,32 +45,7 @@ local wings = {
     },
 }
 
--- Confirmed parent trash with a wing-specific NPC in ForeverDB Helper/Dungeons.lua.
-local wingTrashIDs = {
-    ["dire maul"] = {
-        East = { 252891, 262890, 12803, 14926, 18332 },
-        West = { 5759, 7910, 12808, 14677, 18333, 282712 },
-        North = { 251452, 249428 },
-    },
-    stratholme = {
-        ["Live (Main Gate)"] = { 16723, 8294, 10216, 10221, 10228, 14504 },
-        ["Undead (Service Entrance)"] = {
-            16710, 16671, 16685, 16697, 16714, 17682, 19275, 22393, 5758, 7910, 8251, 8270, 8300, 8317,
-            10113, 10119, 10182, 10232, 10277, 10280, 10369, 10372, 11978, 12026, 12046, 12713,
-        },
-    },
-    ["blackrock spire"] = {
-        Lower = { 14513, 251451, 13070, 16685, 16736 },
-        Upper = { 2246, 252939, 12607, 14510, 17683, 18335, 23197 },
-    },
-    ["scarlet monastery"] = {
-        Graveyard = { 1206, 4633 },
-        Library = { 3037, 3042, 3185, 4057, 4614 },
-        Armory = { 5756, 10331, 10333, 4040, 4043, 4059, 4077, 4729 },
-        Cathedral = { 7753, 8226, 10329, 262889, 863, 1990, 4054, 4067, 4074, 4718, 4725, 4727, 4732 },
-    },
-}
-
+-- ForeverDB Helper/Dungeons.lua names these boss and rare drops in parent trash.
 local namedTrashSources = {
     ["Stratholme: Live (Main Gate)"] = { ["Grand Crusader Dathrohan"] = { 13353, 14512, 12103, 13348, 12662, 13520 } },
     ["Blackrock Spire: Lower"] = {
@@ -99,23 +74,20 @@ local function setSource(instance, name, id)
     end
 end
 
-local function addConfirmed(instance, name, loot, itemIDs, routes)
+local function addConfirmed(loot, itemIDs, add)
     for entry in (loot or ""):gmatch("[^;]+") do
         local id, source = entry:match("^(%d+):[^:]*:([^:]*)")
         id = tonumber(id)
         if id then
             itemIDs[id] = true
-            if source == "f" then
-                local route = routes and routes[id]
-                if route then setSource(route.entry, route.name, id) else setSource(instance, name, id) end
-            end
+            if source == "f" then add(id) end
         end
     end
 end
 
 function DungeonLoot.catalog(data, itemText, getSources)
     local instances, byName, itemIDs = {}, {}, {}
-    local split, shared = {}, {}
+    local split = {}
     local function addInstance(name, kind, levels)
         local key = instanceKey(name)
         if not byName[key] then
@@ -132,30 +104,33 @@ function DungeonLoot.catalog(data, itemText, getSources)
         end
         return byName[key]
     end
-    local function entryFor(name, kind, npc, boss)
+    local function addDrop(name, kind, npc, boss, id)
         local part = split[instanceKey(name)]
-        if not part then return addInstance(name, kind) end
-        if part.bosses[npc] or part.bosses[boss] then return part.bosses[npc] or part.bosses[boss] end
-        if not part.shared then
-            part.shared = addInstance(part.name .. ": Shared loot", kind, part.levels)
-            shared[part.shared] = part.wingTrash
+        if not part then
+            setSource(addInstance(name, kind), boss, id)
+        elseif boss == "Instance trash" then
+            local route = part.routes[id]
+            if route then
+                setSource(route.entry, route.name, id)
+            else
+                for _, entry in ipairs(part.entries) do setSource(entry, boss, id) end
+            end
+        else
+            local entry = part.bosses[npc] or part.bosses[boss]
+            if entry then setSource(entry, boss, id) end
         end
-        return part.shared
     end
     for _, instance in ipairs(data) do
         local key = instanceKey(instance.name)
-        local parts = wings[key]
+        local parts, part = wings[key]
         if parts then
-            local part = { name = instance.name, levels = instance.lv, bosses = {}, wingTrash = {}, routes = {} }
+            part = { entries = {}, bosses = {}, routes = {} }
             split[key] = part
             for _, wing in ipairs(parts) do
                 local name = instance.name .. ": " .. wing[1]
                 local entry = addInstance(name, instance.kind, wing[2])
-                entry.wingTrash = part.wingTrash
+                part.entries[#part.entries + 1] = entry
                 for _, boss in ipairs(wing[3]) do part.bosses[boss] = entry end
-                for _, id in ipairs(wingTrashIDs[key][wing[1]] or {}) do
-                    part.routes[id] = { entry = entry, name = "Instance trash" }
-                end
                 for boss, ids in pairs(namedTrashSources[name] or {}) do
                     part.bosses[boss] = entry
                     for _, id in ipairs(ids) do
@@ -167,15 +142,15 @@ function DungeonLoot.catalog(data, itemText, getSources)
             addInstance(instance.name, instance.kind, instance.lv)
         end
         for _, boss in ipairs(instance.bosses) do
-            local entry = entryFor(instance.name, instance.kind, boss.npc, boss.name)
-            local part = split[key]
-            if part and entry ~= part.shared then part.bosses[boss.name] = entry end
-            addConfirmed(entry, boss.name, boss.loot, itemIDs)
+            if part and part.bosses[boss.npc] then part.bosses[boss.name] = part.bosses[boss.npc] end
+            addConfirmed(boss.loot, itemIDs, function(id)
+                addDrop(instance.name, instance.kind, boss.npc, boss.name, id)
+            end)
         end
         if instance.trash then
-            local part = split[key]
-            addConfirmed(entryFor(instance.name, instance.kind), "Instance trash", instance.trash, itemIDs,
-                part and part.routes)
+            addConfirmed(instance.trash, itemIDs, function(id)
+                addDrop(instance.name, instance.kind, nil, "Instance trash", id)
+            end)
         end
     end
     if getSources then
@@ -188,31 +163,12 @@ function DungeonLoot.catalog(data, itemText, getSources)
                 if source.type == "drop" and source.zoneId and source.zone and source.npc then
                     local kind = source.raid and "raid" or "dungeon"
                     local boss = source.npc == "Trash" and "Instance trash" or source.npc
-                    local part = split[instanceKey(source.zone)]
-                    local route = boss == "Instance trash" and part and part.routes[itemID]
-                    local entry = route and route.entry or entryFor(source.zone, kind, source.npcId, source.npc)
-                    boss = route and route.name or boss
-                    if entry.wingTrash and boss == "Instance trash" then entry.wingTrash[itemID] = true end
-                    setSource(entry, boss, itemID)
+                    addDrop(source.zone, kind, source.npcId, boss, itemID)
                 end
             end
         end
     end
-    for i = #instances, 1, -1 do
-        local instance = instances[i]
-        local wingTrash = shared[instance]
-        local trash = wingTrash and instance.byBoss["instance trash"]
-        if trash then
-            for j = #trash.ids, 1, -1 do
-                if wingTrash[trash.ids[j]] then table.remove(trash.ids, j) end
-            end
-            if #trash.ids == 0 then
-                for j, group in ipairs(instance.groups) do
-                    if group == trash then table.remove(instance.groups, j) break end
-                end
-            end
-        end
-        if wingTrash and #instance.groups == 0 then table.remove(instances, i) end
+    for _, instance in ipairs(instances) do
         table.sort(instance.groups, function(a, b) return a.name < b.name end)
     end
     table.sort(instances, function(a, b)

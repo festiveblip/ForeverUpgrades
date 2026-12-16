@@ -105,7 +105,10 @@ assert(ordered[1].name == "Z Dungeon" and ordered[2].name == "Y Dungeon"
     and ordered[3].name == "B Dungeon" and ordered[4].name == "Z Early Raid" and ordered[5].name == "A Raid")
 
 local byName = {}
-for _, instance in ipairs(ns.DungeonLoot.catalog(ns.lootDB.inst)) do byName[instance.name] = instance end
+for _, instance in ipairs(ns.DungeonLoot.catalog(ns.lootDB.inst)) do
+    assert(not instance.name:find("Shared loot", 1, true))
+    byName[instance.name] = instance
+end
 local function hasLoot(instance, boss, id)
     local group = instance and instance.byBoss[boss:lower()]
     for _, item in ipairs(group and group.ids or {}) do if item == id then return true end end
@@ -128,23 +131,35 @@ for _, expected in ipairs(wingBosses) do
     local group = assert(instance.byBoss[expected[2]:lower()])
     assert(instance.label == expected[1] .. " (" .. expected[3] .. ")" and #group.ids > 0)
 end
-assert(not byName["Dire Maul"] and not byName.Stratholme)
+assert(not byName["Dire Maul"] and not byName.Stratholme and not byName["Blackrock Spire"]
+    and not byName["Scarlet Monastery"])
 assert(hasLoot(byName["Blackrock Spire: Upper"], "General Drakkisath", 22269))
 assert(not hasLoot(byName["Blackrock Spire: Lower"], "General Drakkisath", 22269))
 assert(hasLoot(byName["Dire Maul: North"], "Instance trash", 251452))
-assert(not hasLoot(byName["Dire Maul: Shared loot"], "Instance trash", 251452))
-assert(hasLoot(byName["Stratholme: Live (Main Gate)"], "Grand Crusader Dathrohan", 13353))
+assert(hasLoot(byName["Dire Maul: West"], "Instance trash", 251452))
+assert(hasLoot(byName["Dire Maul: East"], "Instance trash", 251452))
+local liveStrat, undeadStrat = byName["Stratholme: Live (Main Gate)"], byName["Stratholme: Undead (Service Entrance)"]
+assert(hasLoot(liveStrat, "Grand Crusader Dathrohan", 13353))
+assert(hasLoot(liveStrat, "Postmaster Malown", 13393) and not undeadStrat.byBoss["postmaster malown"])
+assert(hasLoot(liveStrat, "Skul", 13395) and not undeadStrat.byBoss.skul)
 local splitLoot = ns.DungeonLoot.catalog({
-    { name = "Blackrock Spire", kind = "dungeon", lv = "55-60", bosses = {}, trash = "1:10:f;2:10:f" },
-}, "", function(id)
+    { name = "Blackrock Spire", kind = "dungeon", lv = "55-60", bosses = {}, trash = "1:10:f" },
+}, "2|Parent trash\n3|Upper trash", function(id)
     if id == 1 then
         return { { type = "drop", zone = "Blackrock Spire: Upper", zoneId = 1583, npc = "Trash" } }
+    elseif id == 2 or id == 3 then
+        return { { type = "drop", zone = id == 2 and "Blackrock Spire" or "Blackrock Spire: Upper",
+            zoneId = 1583, npc = "Trash" } }
     end
 end)
-assert(#splitLoot == 3)
-assert(hasLoot(splitLoot[2], "Instance trash", 2) and not hasLoot(splitLoot[2], "Instance trash", 1))
-assert(hasLoot(splitLoot[3], "Instance trash", 1) and not hasLoot(splitLoot[1], "Instance trash", 1))
-print("Dungeon wings: all 11 level ranges and boss loot routes; explicit and shared trash passed")
+assert(#splitLoot == 2 and splitLoot[1].name == "Blackrock Spire: Lower"
+    and splitLoot[2].name == "Blackrock Spire: Upper")
+for _, instance in ipairs(splitLoot) do
+    assert(hasLoot(instance, "Instance trash", 1) and hasLoot(instance, "Instance trash", 2))
+end
+assert(not hasLoot(splitLoot[1], "Instance trash", 3) and hasLoot(splitLoot[2], "Instance trash", 3))
+assert(#splitLoot[2].byBoss["instance trash"].ids == 3)
+print("Dungeon wings: 11 level ranges, bosses by wing, and parent trash in every wing passed")
 
 local scores = { [13937] = 90, [1] = 60, [2] = 20, [3] = 99, [4] = 75, [5] = 45 }
 local weaponAPI = { UPGRADE_GAIN = 0.05,
