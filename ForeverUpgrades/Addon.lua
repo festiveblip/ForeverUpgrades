@@ -4,6 +4,7 @@ local frame = CreateFrame("Frame")
 local db, bankOpen, queued, ready, ellesmere
 local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
 local ownedBySlot, prospects, scoringMode = {}, {}
+local scoringAPI, scoringLines
 local buttons = setmetatable({}, { __mode = "k" })
 local tooltipOwners = setmetatable({}, { __mode = "kv" })
 local stock = setmetatable({}, { __mode = "k" })
@@ -125,7 +126,7 @@ local function describe(link)
     local suffix = hasSuffix(key)
     local baseName = not suffix and key ~= baseLink and C_Item.GetItemInfo(id)
     local variant = suffix or baseName and baseName ~= (link:match("|h%[(.-)%]|h") or name)
-    local live, base, tooltipSpellDelta
+    local live, base, tooltipSpellDelta, missingSuffix
     if variant or not ns.gear[id] then
         local statLink = key:gsub("^(item:%d+):%-?%d+", "%1:0", 1)
         live = C_Item.GetItemStats(statLink)
@@ -139,7 +140,7 @@ local function describe(link)
                 end
             end
             if ns.gear[id] and (not live or not base) then
-                if suffix and not tooltipSpellDelta then return end
+                missingSuffix = suffix and not tooltipSpellDelta
                 live, base = nil, nil
             end
         end
@@ -148,7 +149,7 @@ local function describe(link)
         id = id, slot = group, hand = hand, level = level, class = class, subclass = subclass,
         unique = extra and extra[4] == 1,
         limit = limit and limit ~= 0 and limit or extra and extra[5] ~= 0 and extra[5] or nil,
-        limitMax = max, live = live, base = base, tooltipSpellDelta = tooltipSpellDelta,
+        limitMax = max, live = live, base = base, tooltipSpellDelta = tooltipSpellDelta, missingSuffix = missingSuffix,
     }
     itemMeta[link] = cached
     return cached
@@ -172,7 +173,9 @@ local function include(items, link, key, equipped)
 end
 
 local function score(item, spec)
-    return Scoring.score(item, spec, scoringMode)
+    local value, loading = Scoring.score(item, spec, scoringMode, scoringAPI, scoringLines)
+    if loading then requestItem(item.id) end
+    return value
 end
 
 local function prospectiveSpecs(link)
@@ -391,6 +394,7 @@ local function refresh()
     if not ready then return end
     itemMeta, priceCache, marks, marksByLink = {}, {}, {}, {}
     ownedBySlot, prospects, scoringMode = {}, {}, nil
+    scoringLines = Scoring.tooltipLines(scoringAPI)
     if bankOpen then scanBank() end
     if db.enabled and select(2, UnitClass("player")) == "DRUID" then
         local items = {}
@@ -437,6 +441,14 @@ local function schedule()
         installSurfaces()
         refresh()
     end)
+end
+
+local function connectScoring()
+    local api = _G.ForeverLevelingBiS_API
+    if api and api ~= scoringAPI and (api.version or 1) >= 4 then
+        scoringAPI = api
+        api.OnChanged(schedule)
+    end
 end
 
 local function tooltipCleared(tooltip)
@@ -504,6 +516,9 @@ frame:SetScript("OnEvent", function(_, event, arg, success)
         if db.enabled == nil then db.enabled = true end
     elseif event == "PLAYER_LOGIN" then
         ready = true
+        connectScoring()
+    elseif event == "ADDON_LOADED" and arg == "ForeverLevelingBiS" then
+        connectScoring()
     elseif event == "BANKFRAME_OPENED" then
         bankOpen = true
     elseif event == "BANKFRAME_CLOSED" then

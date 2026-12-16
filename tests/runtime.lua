@@ -319,3 +319,41 @@ local medallionBadges = shown(medallionIcons)
 assert(not medallionBadges:find("Spell_Nature_StarFall", 1, true), "equipped trinkets beat Medallion for Balance")
 assert(medallionBadges:find("Ability_Racial_BearForm", 1, true), "Medallion still upgrades the Bear trinket pair")
 print("Mock runtime: Vilebranch Medallion does not upgrade the equipped Balance trinket pair")
+
+local scores = {
+    [slashers] = { 10.4, 55.1, 116.4 },
+    [gloves] = { 25, 0, 25 },
+    [medallion] = { 7.6, 29.3, 37.8 },
+    [eye] = { 19.1, 30.7, 23.34 },
+    [icon] = { 13.2, 15.45, 11.67 },
+}
+local changed
+local api = {
+    version = 7,
+    GetSpecLines = function()
+        return { { spec = "balance" }, { spec = "feral" }, { spec = "bear" } }
+    end,
+    ScoreItem = function(link, offHand, line)
+        assert(not offHand)
+        local id = tonumber(link:match("item:(%d+)"))
+        if id == gloves then assert(link == magicLink, "pass the original suffix link") end
+        return scores[id] and scores[id][line]
+    end,
+    OnChanged = function(callback) changed = callback end,
+}
+_G.ForeverLevelingBiS_API = api
+event("ADDON_LOADED", "ForeverLevelingBiS")
+local configured = ns.Scoring.tooltipLines(api)
+for id, expected in pairs(scores) do
+    local link = id == gloves and magicLink or "item:" .. id
+    for i, spec in ipairs(ns.Scoring.specs) do
+        local value = ns.Scoring.score({ id = id, link = link }, spec, "pve", api, configured)
+        assert(math.abs(value - expected[i]) < 0.05, "preserve the provider's score")
+    end
+end
+assert(shown(medallionIcons) == feralIcons, "only one better Cat trinket leaves the other slot open")
+scores[icon][2] = 30.8
+changed()
+event("BAG_UPDATE_DELAYED")
+assert(shown(medallionIcons) == "Ability_Racial_BearForm", "no Cat badge when both owned Cat trinkets score higher")
+print("Mock runtime: public tooltip scoring routes all five links to the matching profiles and refreshes badges")

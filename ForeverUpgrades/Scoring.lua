@@ -4,6 +4,18 @@ ns.Scoring = Scoring
 
 Scoring.specs = { "Balance", "Feral Cat", "Feral Bear" }
 
+local tooltipSpecs = { balance = "Balance", feral = "Feral Cat", bear = "Feral Bear" }
+
+function Scoring.tooltipLines(api)
+    local lines = {}
+    if not api or (api.version or 1) < 4 then return lines end
+    for index, line in ipairs(api.GetSpecLines() or {}) do
+        local spec = tooltipSpecs[line.spec]
+        if spec and not lines[spec] then lines[spec] = index end
+    end
+    return lines
+end
+
 local profiles = { Balance = "11:1", ["Feral Bear"] = "11:2" }
 local cat = { ["3"] = 2.50, ["4"] = 2.20, ["31"] = 4.03, ["32"] = 2.25, ["36"] = 0.96, ["38"] = 1 }
 
@@ -94,7 +106,12 @@ local function extraStats(extra, weights, melee, hasHit)
     return total
 end
 
-function Scoring.score(item, spec, mode)
+function Scoring.score(item, spec, mode, api, lines)
+    local line = lines and lines[spec]
+    if line then
+        return api.ScoreItem(item.link, item.hand == "off", line)
+    end
+    if item.missingSuffix then return end
     local profile = profiles[spec]
     local weights = profile and ns.gearWeights[profile][mode] or cat
     local listed = profile and indexed[profile .. ":" .. mode][item.id]
