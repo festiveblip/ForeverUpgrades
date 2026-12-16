@@ -11,9 +11,17 @@ function Scoring.tooltipLines(api)
     if not api or (api.version or 1) < 4 then return lines end
     for index, line in ipairs(api.GetSpecLines() or {}) do
         local spec = tooltipSpecs[line.spec]
-        if spec and not lines[spec] then lines[spec] = index end
+        if spec and not lines[spec] then lines[spec] = { index = index, compare = line.compare } end
     end
     return lines
+end
+
+function Scoring.flbVerdict(api, line, link, carried)
+    if not line then return false end
+    local gain, loading = api.GetGain(link, line.index, { carried = carried })
+    if loading or gain == nil then return false, gain, loading end
+    local ownedScope = line.compare == "bags" or line.compare == "bank"
+    return gain >= api.UPGRADE_GAIN or gain == 0 and carried and ownedScope, gain
 end
 
 local profiles = { Balance = "11:1", ["Feral Bear"] = "11:2" }
@@ -106,11 +114,7 @@ local function extraStats(extra, weights, melee, hasHit)
     return total
 end
 
-function Scoring.score(item, spec, mode, api, lines)
-    local line = lines and lines[spec]
-    if line then
-        return api.ScoreItem(item.link, item.hand == "off", line)
-    end
+function Scoring.score(item, spec, mode)
     if item.missingSuffix then return end
     local profile = profiles[spec]
     local weights = profile and ns.gearWeights[profile][mode] or cat

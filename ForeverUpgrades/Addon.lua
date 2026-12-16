@@ -201,15 +201,33 @@ end
 
 local function score(item, spec)
     if item.unresolved then return end
-    local value, loading = Scoring.score(item, spec, scoringMode, scoringAPI, scoringLines)
-    if loading then requestItem(item.id) end
-    return value
+    return Scoring.score(item, spec, scoringMode)
+end
+
+local function flbVerdict(link, spec, carried)
+    local badge, gain, loading = Scoring.flbVerdict(scoringAPI, scoringLines[spec], link, carried)
+    local id = loading and itemID(link)
+    if id then requestItem(id) end
+    return badge, gain
+end
+
+local function flbSpecs(link, carried)
+    if not itemID(link) then return end
+    local specs = {}
+    for _, spec in ipairs(Scoring.specs) do
+        if flbVerdict(link, spec, carried) then specs[#specs + 1] = spec end
+    end
+    if #specs > 0 then return specs end
 end
 
 local function prospectiveSpecs(link)
     local key = itemString(link)
     if not key or not scoringMode then return end
     if prospects[key] ~= nil then return prospects[key] or nil end
+    if scoringAPI then
+        prospects[key] = flbSpecs(link, false) or false
+        return prospects[key] or nil
+    end
     local candidates = {}
     include(candidates, link, "candidate", false)
     local candidate = candidates[1]
@@ -418,6 +436,15 @@ local function installSurfaces()
     hook(ContainerFrameCombinedBags)
 end
 
+local function markOwned(key, link, specs)
+    if not specs then return end
+    marks[key] = { link = link, specs = specs }
+    local variant = itemKey(link)
+    local byLink = marksByLink[variant] or {}
+    for _, spec in ipairs(specs) do byLink[spec] = true end
+    marksByLink[variant] = byLink
+end
+
 local function refresh()
     if not ready then return end
     itemMeta, priceCache, marks, marksByLink = {}, {}, {}, {}
@@ -426,26 +453,33 @@ local function refresh()
     if bankOpen then scanBank() end
     if db.enabled and select(2, UnitClass("player")) == "DRUID" then
         local items = {}
-        for slot, group in ipairs(equippedGroups) do
-            if group then
-                local link = GetInventoryItemLink("player", slot)
-                local id
-                if not itemID(link) then id = _G.GetInventoryItemID("player", slot) end
-                if not readable(id) then id = nil end
-                if id then requestItem(id) end
-                include(items, link, "worn:" .. slot, true, group, id)
+        local function owned(bag, slot, link)
+            local key = slotKey(bag, slot)
+            if scoringAPI then markOwned(key, link, flbSpecs(link, true))
+            else include(items, link, key, false) end
+        end
+        if not scoringAPI then
+            for slot, group in ipairs(equippedGroups) do
+                if group then
+                    local link = GetInventoryItemLink("player", slot)
+                    local id
+                    if not itemID(link) then id = _G.GetInventoryItemID("player", slot) end
+                    if not readable(id) then id = nil end
+                    if id then requestItem(id) end
+                    include(items, link, "worn:" .. slot, true, group, id)
+                end
             end
         end
         for _, name in ipairs(bagNames) do
             local bag = Enum.BagIndex[name]
             if bag ~= nil then
                 for slot = 1, C_Container.GetContainerNumSlots(bag) do
-                    include(items, bagRecord(bag, slot), slotKey(bag, slot), false)
+                    owned(bag, slot, bagRecord(bag, slot))
                 end
             end
         end
         for bag, tab in pairs(db.bank) do
-            for slot, link in pairs(tab) do include(items, link, slotKey(bag, slot), false) end
+            for slot, link in pairs(tab) do owned(bag, slot, link) end
         end
         table.sort(items, function(a, b) return a.key < b.key end)
         scoringMode = Scoring.mode(UnitLevel("player"), ForeverBiSCharDB and ForeverBiSCharDB.gearWeights)
@@ -454,14 +488,7 @@ local function refresh()
             local pool = ownedBySlot[item.slot] or {}
             ownedBySlot[item.slot] = pool
             pool[#pool + 1] = item
-            local specs = winners[item.key]
-            if specs then
-                marks[item.key] = { link = item.link, specs = specs }
-                local link = itemKey(item.link)
-                local byLink = marksByLink[link] or {}
-                for _, spec in ipairs(specs) do byLink[spec] = true end
-                marksByLink[link] = byLink
-            end
+            markOwned(item.key, item.link, winners[item.key])
         end
     end
     for _, state in pairs(buttons) do
@@ -482,7 +509,8 @@ end
 
 local function connectScoring()
     local api = _G.ForeverLevelingBiS_API
-    if api and api ~= scoringAPI and (api.version or 1) >= 4 then
+    if api and api ~= scoringAPI and (api.version or 1) >= 4 and type(api.GetGain) == "function"
+        and type(api.UPGRADE_GAIN) == "number" then
         scoringAPI = api
         api.OnChanged(schedule)
     end
@@ -513,6 +541,7 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
     end
     if specs then
         local label = state and state.prospective and "Would be best owned: " or "Best owned: "
+        if scoringAPI then label = state and state.prospective and "FLB upgrade: " or "FLB comparison: " end
         tooltip:AddLine(label .. table.concat(specs, ", "), 0.5, 1, 0.55, true)
     end
     markedTips[tooltip] = key
@@ -526,10 +555,38 @@ end
 
 local function provider(spec, mode)
     local line = scoringLines and scoringLines[spec]
-    return line and ("FLB line " .. line) or ("fallback (" .. mode .. ")")
+    if not scoringAPI then return "fallback (" .. mode .. ")" end
+    return line and ("FLB line %d (%s)"):format(line.index, line.compare or "unknown") or "FLB line not configured"
 end
 
 local function debugItem(link)
+    if scoringMode and scoringAPI and itemID(link) then
+        print(versionLabel() .. " " .. link)
+        local carried = false
+        local variant = itemKey(link)
+        for _, name in ipairs(bagNames) do
+            local bag = Enum.BagIndex[name]
+            if bag ~= nil then
+                for slot = 1, C_Container.GetContainerNumSlots(bag) do
+                    if itemKey(bagRecord(bag, slot)) == variant then carried = true end
+                end
+            end
+        end
+        for _, tab in pairs(db.bank) do
+            for _, owned in pairs(tab) do
+                if itemKey(owned) == variant then carried = true end
+            end
+        end
+        for _, spec in ipairs(Scoring.specs) do
+            local line = scoringLines[spec]
+            local badge, gain = flbVerdict(link, spec, carried)
+            local value = line and scoringAPI.ScoreItem and scoringAPI.ScoreItem(link, false, line.index)
+            print(("%s [%s]: score %s, gain %s | %s"):format(spec, provider(spec, scoringMode),
+                value and ("%.2f"):format(value) or "unavailable", gain and ("%+.2f"):format(gain) or "unavailable",
+                badge and "badge" or "no badge"))
+        end
+        return
+    end
     local item = describe(link)
     if not scoringMode or not item then
         print("Usage: /fup debug <item link> (scoring must be enabled and the item loaded)")
@@ -598,6 +655,7 @@ for _, event in ipairs({
     "PLAYER_LEVEL_UP", "PLAYER_TALENT_UPDATE", "ITEM_DATA_LOAD_RESULT", "BANKFRAME_OPENED",
     "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED",
     "BAG_CONTAINER_UPDATE", "BANK_TABS_CHANGED", "SKILL_LINES_CHANGED",
+    "EQUIPMENT_SETS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED",
 }) do
     frame:RegisterEvent(event)
 end
@@ -617,7 +675,7 @@ frame:SetScript("OnEvent", function(_, event, arg, success)
     elseif event == "BANKFRAME_CLOSED" then
         bankOpen = false
     elseif event == "ITEM_DATA_LOAD_RESULT" then
-        if not arg or not pending[arg] then return end
+        if not arg or not (scoringAPI or pending[arg]) then return end
         pending[arg] = nil
         if not success then return end
     end

@@ -36,7 +36,7 @@ C_Item = {
 C_PlayerInfo = { CanUseItem = function(id) return id ~= 900006 end }
 GetInventoryItemLink = function(_, slot) return worn[slot] and "item:" .. worn[slot] end
 _G.GetInventoryItemID = function(_, slot) return worn[slot] end
-_G.C_AddOns = { GetAddOnMetadata = function() return "1.1.3" end }
+_G.C_AddOns = { GetAddOnMetadata = function() return "1.1.4" end }
 C_Item.RequestLoadItemDataByID = function() end
 UnitClass = function() return "Druid", "DRUID" end
 UnitLevel = function() return 60 end
@@ -331,10 +331,14 @@ local scores = {
     [icon] = { 13.2, 15.45, 11.67 },
 }
 local changed
+local gains = { [medallion] = { -5.6, 0.05, 14.46 } }
+local prospectiveGain = {}
 local api = {
     version = 7,
+    UPGRADE_GAIN = 0.05,
     GetSpecLines = function()
-        return { { spec = "balance" }, { spec = "feral" }, { spec = "bear" } }
+        return { { spec = "balance", compare = "worn" }, { spec = "feral", compare = "bags" },
+            { spec = "bear", compare = "bank" } }
     end,
     ScoreItem = function(link, offHand, line)
         assert(not offHand)
@@ -342,24 +346,21 @@ local api = {
         if id == gloves then assert(link == magicLink, "pass the original suffix link") end
         return scores[id] and scores[id][line]
     end,
+    GetGain = function(link, line, opts)
+        local id = tonumber(link:match("item:(%d+)"))
+        local rows = opts.carried and gains or prospectiveGain
+        return rows[id] and rows[id][line]
+    end,
     OnChanged = function(callback) changed = callback end,
 }
 _G.ForeverLevelingBiS_API = api
 event("ADDON_LOADED", "ForeverLevelingBiS")
-local configured = ns.Scoring.tooltipLines(api)
-for id, expected in pairs(scores) do
-    local link = id == gloves and magicLink or "item:" .. id
-    for i, spec in ipairs(ns.Scoring.specs) do
-        local value = ns.Scoring.score({ id = id, link = link }, spec, "pve", api, configured)
-        assert(math.abs(value - expected[i]) < 0.05, "preserve the provider's score")
-    end
-end
-assert(shown(medallionIcons) == feralIcons, "only one better Cat trinket leaves the other slot open")
-scores[icon][2] = 30.8
+assert(shown(medallionIcons) == feralIcons, "the provider's positive paired-slot gain wins")
+gains[medallion][2] = -1.4
 changed()
 event("BAG_UPDATE_DELAYED")
-assert(shown(medallionIcons) == "Ability_Racial_BearForm", "no Cat badge when both owned Cat trinkets score higher")
-print("Mock runtime: public tooltip scoring routes all five links to the matching profiles and refreshes badges")
+assert(shown(medallionIcons) == "Ability_Racial_BearForm", "the provider's negative paired-slot gain loses")
+print("Mock runtime: FLB verdict changes refresh badges")
 
 local talisman, collar, shoulders, clutch = 13177, 11755, 15441, 14503
 local shoulderLink = "item:15441:0:0:0:0:0:-999:42:60:102"
@@ -376,11 +377,12 @@ C_Item.GetItemInfoInstant = function(id)
 end
 scores[talisman], scores[collar] = { 0, 0, 70.7 }, { 0, 0, 72.3 }
 scores[shoulders], scores[clutch] = { 25, 0, 36 }, { 0, 0, 141.8 }
-local providerScore = api.ScoreItem
-api.ScoreItem = function(link, off, line)
+local providerGain = api.GetGain
+api.GetGain = function(link, line, opts)
     if link:match("item:15441") then assert(link == shoulderLink, "FLB needs the original shoulder suffix link") end
-    return providerScore(link, off, line)
+    return providerGain(link, line, opts)
 end
+gains[talisman], gains[shoulders] = { -1, -1, -1.6 }, { 25, -65, -105.8 }
 worn[2], worn[3], bags[0][1], bags[0][2] = collar, clutch, talisman, shoulders
 local neckButton, neckIcons = button()
 local shoulderButton, shoulderIcons = button()
@@ -392,12 +394,12 @@ assert(shown(shoulderIcons) == "Spell_Nature_StarFall", "suffix shoulders win on
 GameTooltip.GetOwner = function() return shoulderButton end
 GameTooltip.GetItem = function() return "Supreme Shoulders of Magic", "item:15441:0:0:0:0:0:-999:0:60" end
 tipUpdate(GameTooltip)
-assert(lines[#lines] == "Best owned: Balance", "the tooltip and badge agree on the suffix variant")
+assert(lines[#lines] == "FLB comparison: Balance", "the tooltip and badge agree on the suffix variant")
 
-scores[collar][3] = nil
+gains[talisman][3] = nil
 event("BAG_UPDATE_DELAYED")
-assert(shown(neckIcons) == "", "missing FLB score cannot drop the collar or fall back just for it")
-scores[collar][3] = 72.3
+assert(shown(neckIcons) == "", "missing FLB verdict cannot fall back to a different scorer")
+gains[talisman][3] = -1.6
 GetInventoryItemLink = function(unit, slot) if slot ~= 2 then return inventory(unit, slot) end end
 event("BAG_UPDATE_DELAYED")
 assert(shown(neckIcons) == "", "equipped item without a link still blocks the neck comparison")
@@ -410,6 +412,39 @@ SlashCmdList.FOREVERUPGRADES("status")
 SlashCmdList.FOREVERUPGRADES("debug item:13177")
 _G.print = rawPrint
 local output = table.concat(log, "\n")
-assert(output:find("ForeverUpgrades 1.1.3", 1, true) and output:find("FLB: configured", 1, true))
-assert(output:find("Feral Bear [FLB line 3]: 70.70 vs item:11755 72.30 [worn:2]", 1, true))
+assert(output:find("ForeverUpgrades 1.1.4", 1, true) and output:find("FLB: configured", 1, true))
+assert(output:find("Feral Bear [FLB line 3 (bank)]: score 70.70, gain -1.60 | no badge", 1, true))
 print("Mock runtime: collar and shoulders use one provider; tooltip and diagnostics agree with badges")
+
+local cloak, thorn = 22269, 276337
+gains[slashers], gains[cloak], gains[thorn] = { -14.6, 0, 0 }, { -287, 0, -23.8 }, { -13.2, -12.7, -12.3 }
+local balance, catIcon, bearIcon = "Spell_Nature_StarFall", "Ability_Druid_CatForm", "Ability_Racial_BearForm"
+local cases = {
+    { slashers, feralIcons }, { medallion, bearIcon }, { talisman, "" }, { shoulders, balance },
+    { cloak, catIcon }, { thorn, "" }, { collar, "" },
+}
+local testButton, testIcons = button()
+playerBank = true
+event("BANKFRAME_OPENED")
+for _, bag in ipairs({ 0, 6 }) do
+    for _, case in ipairs(cases) do
+        local id, expected = unpack(case)
+        bags[bag][1] = id
+        event("BAG_UPDATE_DELAYED")
+        local info = C_Container.GetContainerItemInfo(bag, 1)
+        overlay(testButton, { bag = bag, slot = 1, info = info, isBound = true })
+        local icons = {}
+        for i, iconTexture in ipairs({ balance, catIcon, bearIcon }) do
+            local gain = api.GetGain(info.hyperlink, i, { carried = true })
+            if gain and (gain >= api.UPGRADE_GAIN or gain == 0 and i > 1) then icons[#icons + 1] = iconTexture end
+        end
+        assert(shown(testIcons) == expected and expected == table.concat(icons, ","), "FLB verdict for item " .. id)
+    end
+end
+local offerId = tonumber(rollLinks[1]:match("item:(%d+)"))
+prospectiveGain[offerId] = { 0.05, 0, -1 }
+changed()
+event("BAG_UPDATE_DELAYED")
+showRoll(1)
+assert(shown(rollIcons) == balance, "acquisitions use FLB's new-copy verdict and never badge zero gain")
+print("Mock runtime: six reported regressions agree with FLB on bag and bank buttons; loot uses new-copy gain")
