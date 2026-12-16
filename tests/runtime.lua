@@ -35,6 +35,9 @@ C_Item = {
 }
 C_PlayerInfo = { CanUseItem = function(id) return id ~= 900006 end }
 GetInventoryItemLink = function(_, slot) return worn[slot] and "item:" .. worn[slot] end
+_G.GetInventoryItemID = function(_, slot) return worn[slot] end
+_G.C_AddOns = { GetAddOnMetadata = function() return "1.1.3" end }
+C_Item.RequestLoadItemDataByID = function() end
 UnitClass = function() return "Druid", "DRUID" end
 UnitLevel = function() return 60 end
 UnitFactionGroup = function() return "Horde" end
@@ -357,3 +360,56 @@ changed()
 event("BAG_UPDATE_DELAYED")
 assert(shown(medallionIcons) == "Ability_Racial_BearForm", "no Cat badge when both owned Cat trinkets score higher")
 print("Mock runtime: public tooltip scoring routes all five links to the matching profiles and refreshes badges")
+
+local talisman, collar, shoulders, clutch = 13177, 11755, 15441, 14503
+local shoulderLink = "item:15441:0:0:0:0:0:-999:42:60:102"
+local bagInfo, instant, inventory = C_Container.GetContainerItemInfo, C_Item.GetItemInfoInstant, GetInventoryItemLink
+C_Container.GetContainerItemInfo = function(bag, slot)
+    local info = bagInfo(bag, slot)
+    if info and info.itemID == shoulders then info.hyperlink = shoulderLink end
+    return info
+end
+C_Item.GetItemInfoInstant = function(id)
+    if id == talisman or id == collar then return id, "Armor", "Misc", "INVTYPE_NECK", nil, 4, 0 end
+    if id == shoulders or id == clutch then return id, "Armor", "Leather", "INVTYPE_SHOULDER", nil, 4, 2 end
+    return instant(id)
+end
+scores[talisman], scores[collar] = { 0, 0, 70.7 }, { 0, 0, 72.3 }
+scores[shoulders], scores[clutch] = { 25, 0, 36 }, { 0, 0, 141.8 }
+local providerScore = api.ScoreItem
+api.ScoreItem = function(link, off, line)
+    if link:match("item:15441") then assert(link == shoulderLink, "FLB needs the original shoulder suffix link") end
+    return providerScore(link, off, line)
+end
+worn[2], worn[3], bags[0][1], bags[0][2] = collar, clutch, talisman, shoulders
+local neckButton, neckIcons = button()
+local shoulderButton, shoulderIcons = button()
+event("BAG_UPDATE_DELAYED")
+overlay(neckButton, { bag = 0, slot = 1, info = C_Container.GetContainerItemInfo(0, 1), isBound = true })
+overlay(shoulderButton, { bag = 0, slot = 2, info = C_Container.GetContainerItemInfo(0, 2), isBound = true })
+assert(shown(neckIcons) == "", "equipped collar beats the talisman for Bear")
+assert(shown(shoulderIcons) == "Spell_Nature_StarFall", "suffix shoulders win only Balance")
+GameTooltip.GetOwner = function() return shoulderButton end
+GameTooltip.GetItem = function() return "Supreme Shoulders of Magic", "item:15441:0:0:0:0:0:-999:0:60" end
+tipUpdate(GameTooltip)
+assert(lines[#lines] == "Best owned: Balance", "the tooltip and badge agree on the suffix variant")
+
+scores[collar][3] = nil
+event("BAG_UPDATE_DELAYED")
+assert(shown(neckIcons) == "", "missing FLB score cannot drop the collar or fall back just for it")
+scores[collar][3] = 72.3
+GetInventoryItemLink = function(unit, slot) if slot ~= 2 then return inventory(unit, slot) end end
+event("BAG_UPDATE_DELAYED")
+assert(shown(neckIcons) == "", "equipped item without a link still blocks the neck comparison")
+assert(shown(shoulderIcons) == "Spell_Nature_StarFall", "unresolved neck does not block shoulders")
+GetInventoryItemLink = inventory
+event("BAG_UPDATE_DELAYED")
+local log, rawPrint = {}, print
+_G.print = function(line) log[#log + 1] = line end
+SlashCmdList.FOREVERUPGRADES("status")
+SlashCmdList.FOREVERUPGRADES("debug item:13177")
+_G.print = rawPrint
+local output = table.concat(log, "\n")
+assert(output:find("ForeverUpgrades 1.1.3", 1, true) and output:find("FLB: configured", 1, true))
+assert(output:find("Feral Bear [FLB line 3]: 70.70 vs item:11755 72.30 [worn:2]", 1, true))
+print("Mock runtime: collar and shoulders use one provider; tooltip and diagnostics agree with badges")

@@ -42,6 +42,22 @@ local function choose(entries, scores, isPaired)
     return bestA, bestB
 end
 
+function Rules.best(pool, spec, score, excluded)
+    local entries, scores = {}, {}
+    for _, item in ipairs(pool) do
+        if item ~= excluded then
+            local value = score(item, spec)
+            if value == nil then return nil, nil, item end
+            if value > 0 or value == 0 and item.equipped then
+                entries[#entries + 1] = item
+                scores[item] = value
+            end
+        end
+    end
+    local a, b = choose(entries, scores, paired[pool[1] and pool[1].slot])
+    return a, b, nil, scores
+end
+
 function Rules.select(items, specs, score)
     local marks, buckets = {}, {}
     for _, item in ipairs(items) do
@@ -62,16 +78,8 @@ function Rules.select(items, specs, score)
         specsForItem[#specsForItem + 1] = spec
     end
     for _, spec in ipairs(specs) do
-        for slot, pool in pairs(buckets) do
-            local entries, scores = {}, {}
-            for _, item in ipairs(pool) do
-                local value = score(item, spec)
-                if value and (value > 0 or value == 0 and item.equipped) then
-                    entries[#entries + 1] = item
-                    scores[item] = value
-                end
-            end
-            local a, b = choose(entries, scores, paired[slot])
+        for _, pool in pairs(buckets) do
+            local a, b = Rules.best(pool, spec, score)
             mark(a, spec)
             mark(b, spec)
         end

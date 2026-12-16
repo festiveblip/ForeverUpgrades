@@ -25,6 +25,11 @@ local groups = {
     INVTYPE_HOLDABLE = "hands", INVTYPE_2HWEAPON = "hands",
 }
 
+local equippedGroups = {
+    "head", "neck", "shoulder", false, "chest", "waist", "legs", "feet", "wrist",
+    "gloves", "finger", "finger", "trinket", "trinket", "back", "hands", "hands", "relic",
+}
+
 local bagNames = { "Backpack", "Bag_1", "Bag_2", "Bag_3", "Bag_4", "ReagentBag", "Keyring" }
 local function slotKey(bag, slot)
     return bag .. ":" .. slot
@@ -41,6 +46,19 @@ end
 local function itemID(link)
     local value = itemString(link)
     return value and tonumber(value:match("^item:(%d+)"))
+end
+
+local function itemKey(link)
+    local key = itemString(link)
+    if not key then return end
+    local fields = {}
+    for field in (key:sub(6) .. ":"):gmatch("([^:]*):") do
+        fields[#fields + 1] = tonumber(field) or 0
+    end
+    -- Unique ID, link level, and viewer spec do not identify the gear variant.
+    for i = 8, math.min(10, #fields) do fields[i] = 0 end
+    while fields[#fields] == 0 do fields[#fields] = nil end
+    return "item:" .. table.concat(fields, ":")
 end
 
 local function hasSuffix(key)
@@ -112,8 +130,6 @@ local function describe(link)
         return
     end
     local extra = ns.gearItems[id]
-    local side = UnitFactionGroup("player")
-    if extra and (extra[2] == "a" and side ~= "Alliance" or extra[2] == "h" and side ~= "Horde") then return end
     local limit, max = C_Item.GetItemUniqueness(id)
     local hand
     if group == "hands" then
@@ -155,10 +171,21 @@ local function describe(link)
     return cached
 end
 
-local function include(items, link, key, equipped)
+local function include(items, link, key, equipped, knownSlot, knownID)
     local meta = describe(link)
-    if not meta then return end
+    if not meta then
+        local id = itemID(link) or knownID
+        if id then
+            local group = knownSlot or groups[select(4, C_Item.GetItemInfoInstant(id))]
+            if group then
+                items[#items + 1] = { id = id, key = key, slot = group, link = link, unresolved = true }
+            end
+        end
+        return
+    end
     if not equipped then
+        local extra, side = ns.gearItems[meta.id], UnitFactionGroup("player")
+        if extra and (extra[2] == "a" and side ~= "Alliance" or extra[2] == "h" and side ~= "Horde") then return end
         local playerLevel = UnitLevel("player")
         if meta.level > playerLevel or not C_PlayerInfo.CanUseItem(meta.id) then return end
         local prof = ns.prof.DRUID
@@ -173,6 +200,7 @@ local function include(items, link, key, equipped)
 end
 
 local function score(item, spec)
+    if item.unresolved then return end
     local value, loading = Scoring.score(item, spec, scoringMode, scoringAPI, scoringLines)
     if loading then requestItem(item.id) end
     return value
@@ -185,7 +213,7 @@ local function prospectiveSpecs(link)
     local candidates = {}
     include(candidates, link, "candidate", false)
     local candidate = candidates[1]
-    if candidate then
+    if candidate and not candidate.unresolved then
         local pool = ownedBySlot[candidate.slot] or {}
         pool[#pool + 1] = candidate
         prospects[key] = Rules.select(pool, Scoring.specs, score).candidate or false
@@ -297,7 +325,7 @@ end
 local function specsForState(state)
     if state.prospective then return prospectiveSpecs(state.link) end
     local selected = marks[state.key]
-    return selected and itemString(selected.link) == itemString(state.link) and selected.specs
+    return selected and itemKey(selected.link) == itemKey(state.link) and selected.specs
 end
 
 local function paint(state)
@@ -398,7 +426,16 @@ local function refresh()
     if bankOpen then scanBank() end
     if db.enabled and select(2, UnitClass("player")) == "DRUID" then
         local items = {}
-        for slot = 1, 19 do include(items, GetInventoryItemLink("player", slot), "worn:" .. slot, true) end
+        for slot, group in ipairs(equippedGroups) do
+            if group then
+                local link = GetInventoryItemLink("player", slot)
+                local id
+                if not itemID(link) then id = _G.GetInventoryItemID("player", slot) end
+                if not readable(id) then id = nil end
+                if id then requestItem(id) end
+                include(items, link, "worn:" .. slot, true, group, id)
+            end
+        end
         for _, name in ipairs(bagNames) do
             local bag = Enum.BagIndex[name]
             if bag ~= nil then
@@ -420,7 +457,7 @@ local function refresh()
             local specs = winners[item.key]
             if specs then
                 marks[item.key] = { link = item.link, specs = specs }
-                local link = itemString(item.link)
+                local link = itemKey(item.link)
                 local byLink = marksByLink[link] or {}
                 for _, spec in ipairs(specs) do byLink[spec] = true end
                 marksByLink[link] = byLink
@@ -458,12 +495,12 @@ end
 TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
     if not ready or not db.enabled or (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip) then return end
     local _, link = tooltip:GetItem()
-    local key = itemString(link)
+    local key = itemKey(link)
     if not key or markedTips[tooltip] == key then return end
     local owner = tooltip:GetOwner()
     local state = buttons[owner] or buttons[tooltipOwners[owner]]
     local specs
-    if state and itemString(state.link) == key then
+    if state and itemKey(state.link) == key then
         specs = specsForState(state)
         if vendorValue(link, state.bound) then
             tooltip:AddLine("Vendor value: TSM market is within 10% above vendor sell or lower.", 1, 0.75, 0.35, true)
@@ -483,18 +520,74 @@ end)
 GameTooltip:HookScript("OnTooltipCleared", tooltipCleared)
 ItemRefTooltip:HookScript("OnTooltipCleared", tooltipCleared)
 
+local function versionLabel()
+    return addonName .. " " .. _G.C_AddOns.GetAddOnMetadata(addonName, "Version")
+end
+
+local function provider(spec, mode)
+    local line = scoringLines and scoringLines[spec]
+    return line and ("FLB line " .. line) or ("fallback (" .. mode .. ")")
+end
+
+local function debugItem(link)
+    local item = describe(link)
+    if not scoringMode or not item then
+        print("Usage: /fup debug <item link> (scoring must be enabled and the item loaded)")
+        return
+    end
+    local pool = ownedBySlot[item.slot] or {}
+    local key, owned = itemKey(link)
+    for _, candidate in ipairs(pool) do
+        if itemKey(candidate.link) == key then
+            owned = candidate
+            if not candidate.equipped then break end
+        end
+    end
+    print(versionLabel() .. " " .. link)
+    local query = owned or setmetatable({ link = link }, { __index = item })
+    for _, spec in ipairs(Scoring.specs) do
+        local value = score(query, spec)
+        local a, b, missing, scores = Rules.best(pool, spec, score, owned)
+        local function entry(candidate)
+            return ("%s %.2f [%s]"):format(candidate.link, scores[candidate], candidate.key)
+        end
+        local versus = a and entry(a) or "empty slot"
+        if b then versus = versus .. " + " .. entry(b) end
+        if missing then versus = (missing.link or "item:" .. missing.id) .. " [score unavailable]" end
+        local mark = owned and marks[owned.key] or nil
+        local verdict = ""
+        for _, marked in ipairs(mark and mark.specs or {}) do
+            if marked == spec then verdict = " | best owned" end
+        end
+        print(("%s [%s]: %s vs %s%s"):format(spec, provider(spec, scoringMode),
+            value and ("%.2f"):format(value) or "score unavailable", versus, verdict))
+    end
+end
+
 SLASH_FOREVERUPGRADES1 = "/foreverupgrades"
 SLASH_FOREVERUPGRADES2 = "/fup"
 SlashCmdList.FOREVERUPGRADES = function(message)
     if not ready then return end
-    local command = (message or ""):match("^%s*(%S*)"):lower()
+    local command, args = (message or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    command = command:lower()
     if command == "toggle" or command == "" then
         db.enabled = not db.enabled
-        print(addonName .. (db.enabled and " enabled." or " disabled."))
+        print(versionLabel() .. (db.enabled and " enabled." or " disabled."))
     elseif command == "refresh" then
-        print(addonName .. (bankOpen and " refreshing." or " refreshing with the last scanned bank."))
+        print(versionLabel() .. (bankOpen and " refreshing." or " refreshing with the last scanned bank."))
+    elseif command == "status" then
+        print(versionLabel() .. (db.enabled and " enabled." or " disabled."))
+        local mode = scoringMode or Scoring.mode(UnitLevel("player"), ForeverBiSCharDB and ForeverBiSCharDB.gearWeights)
+        local api = _G.ForeverLevelingBiS_API
+        print(not api and "FLB: not loaded" or not scoringAPI and "FLB: unsupported API"
+            or not next(scoringLines or {}) and "FLB: no configured Druid lines" or "FLB: configured")
+        for _, spec in ipairs(Scoring.specs) do print(spec .. ": " .. provider(spec, mode)) end
+        return
+    elseif command == "debug" then
+        debugItem(args)
+        return
     else
-        print("/fup toggle | /fup refresh")
+        print(versionLabel() .. " — /fup toggle | /fup refresh | /fup status | /fup debug <item link>")
         return
     end
     schedule()
