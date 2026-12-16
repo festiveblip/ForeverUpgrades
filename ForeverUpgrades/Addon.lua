@@ -42,10 +42,47 @@ local function itemID(link)
     return value and tonumber(value:match("^item:(%d+)"))
 end
 
-local function hasSuffix(link)
-    local value = itemString(link)
-    local suffix = value and value:match("^item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([%-]?%d+)")
+local function hasSuffix(key)
+    local suffix = key:match("^item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([%-]?%d+)")
     return (tonumber(suffix) or 0) ~= 0
+end
+
+local function escapePattern(value)
+    return value:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
+end
+
+local spellPatterns = {}
+for _, kind in ipairs({ "SPELL_DAMAGE", "SPELL_POWER" }) do
+    local stat = "ITEM_MOD_" .. (kind == "SPELL_DAMAGE" and "SPELL_DAMAGE_DONE" or kind)
+    local label = _G[stat .. "_SHORT"]
+    if label then spellPatterns[#spellPatterns + 1] = "^%+(%d+)%s+" .. escapePattern(label) .. "$" end
+    for _, format in pairs({ _G[stat], _G["TOOLTIP_ITEM_STAT_" .. kind .. "_INCREASE"] }) do
+        local template = format:gsub("%%1%$d", "\001"):gsub("%%[ds]", "\001")
+        spellPatterns[#spellPatterns + 1] = "^" .. escapePattern(template):gsub("\001", "(%%d+)") .. "$"
+    end
+end
+
+local function tooltipSpellDamage(link)
+    local api = _G.C_TooltipInfo
+    local data = api and api.GetHyperlink and api.GetHyperlink(link)
+    if not data then return end
+    local util = _G.TooltipUtil
+    if util and util.SurfaceArgs then util.SurfaceArgs(data) end
+    if not data.lines or #data.lines == 0 then return end
+    local total = 0
+    for _, line in ipairs(data.lines) do
+        if readable(line.leftText) and type(line.leftText) == "string" then
+            local text = line.leftText:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            for _, pattern in ipairs(spellPatterns) do
+                local amount = tonumber(text:match(pattern))
+                if amount then
+                    total = total + amount
+                    break
+                end
+            end
+        end
+    end
+    return total
 end
 
 local function requestItem(id)
@@ -83,19 +120,35 @@ local function describe(link)
         elseif loc == "INVTYPE_HOLDABLE" or loc == "INVTYPE_WEAPONOFFHAND" then hand = "off"
         else hand = "main" end
     end
-    local live, base
-    if hasSuffix(link) or not ns.gear[id] then
-        live = C_Item.GetItemStats(link)
-        if hasSuffix(link) and ns.gear[id] then
-            base = C_Item.GetItemStats("item:" .. id)
-            if not live or not base then return end
+    local key = itemString(link)
+    local baseLink = "item:" .. id
+    local suffix = hasSuffix(key)
+    local baseName = not suffix and key ~= baseLink and C_Item.GetItemInfo(id)
+    local variant = suffix or baseName and baseName ~= (link:match("|h%[(.-)%]|h") or name)
+    local live, base, tooltipSpellDelta
+    if variant or not ns.gear[id] then
+        local statLink = key:gsub("^(item:%d+):%-?%d+", "%1:0", 1)
+        live = C_Item.GetItemStats(statLink)
+        if variant then
+            if ns.gear[id] then base = C_Item.GetItemStats(baseLink) end
+            if Scoring.liveSpellDamage(live) == Scoring.liveSpellDamage(base) then
+                local variantSpell = tooltipSpellDamage(statLink)
+                local baseSpell = not ns.gear[id] and 0 or tooltipSpellDamage(baseLink)
+                if variantSpell and baseSpell and variantSpell ~= baseSpell then
+                    tooltipSpellDelta = variantSpell - baseSpell
+                end
+            end
+            if ns.gear[id] and (not live or not base) then
+                if suffix and not tooltipSpellDelta then return end
+                live, base = nil, nil
+            end
         end
     end
     cached = {
         id = id, slot = group, hand = hand, level = level, class = class, subclass = subclass,
         unique = extra and extra[4] == 1,
         limit = limit and limit ~= 0 and limit or extra and extra[5] ~= 0 and extra[5] or nil,
-        limitMax = max, live = live, base = base,
+        limitMax = max, live = live, base = base, tooltipSpellDelta = tooltipSpellDelta,
     }
     itemMeta[link] = cached
     return cached

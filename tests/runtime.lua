@@ -107,6 +107,8 @@ local files = {
     "Data/Gear.lua", "Data/GearSources.lua", "Data/HelperGear.lua", "Rules.lua", "Scoring.lua", "Addon.lua",
     "Surfaces.lua",
 }
+_G.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "Spell Damage"
+_G.ITEM_MOD_SPELL_HEALING_DONE_SHORT = "Spell Healing"
 for _, file in ipairs(files) do assert(loadfile("ForeverUpgrades/" .. file))("ForeverUpgrades", ns) end
 
 worn[1], bags[0][1], bags[6][1], bags[0][2] = 900001, 900002, 900003, 900004
@@ -232,3 +234,88 @@ bags[0][1] = 900005
 event("BAG_UPDATE_DELAYED")
 assert(shown(rollIcons) == "" and shown(merchantIcons) == "", "visible offers rescore after acquisition")
 print("Mock runtime: prospective roll, loot, merchant, quest, mail, and incoming trade markers passed")
+
+local slashers, gloves = 13957, 15438
+local slashersLink = "|cff0070dd|Hitem:13957:844:0:0:0:0:0:0|h[Gargoyle Slashers]|h|r"
+local magicLink = "|cff1eff00|Hitem:15438:844:0:0:0:0:-999:42|h[Supreme Gloves of Magic]|h|r"
+local rawInfo, rawStats = C_Item.GetItemInfo, C_Item.GetItemStats
+local rawInstant, rawInventory = C_Item.GetItemInfoInstant, GetInventoryItemLink
+local rawBag = C_Container.GetContainerItemInfo
+C_Container.GetContainerItemInfo = function(bag, slot)
+    local info = rawBag(bag, slot)
+    if info and info.itemID == slashers then info.hyperlink = slashersLink end
+    return info
+end
+C_Item.GetItemInfoInstant = function(id)
+    if id == slashers or id == gloves then return id, "Armor", "Leather", "INVTYPE_HAND", nil, 4, 2 end
+    return rawInstant(id)
+end
+C_Item.GetItemInfo = function(link)
+    if link == slashers then return "Unknown" end
+    if link == slashersLink then return "Gargoyle Slashers", nil, nil, nil, 56 end
+    if link == magicLink then return "Supreme Gloves of Magic", nil, nil, nil, 58 end
+    if link == gloves or link == "item:15438" then return "Supreme Gloves", nil, nil, nil, 58 end
+    return rawInfo(link)
+end
+local nativeDamage
+C_Item.GetItemStats = function(link)
+    if link:match("item:13957") then return end
+    if link:match("item:15438") then
+        local stats = { RESISTANCE0_NAME = 100 }
+        if nativeDamage and link:find(":-999:", 1, true) then
+            assert(not link:find("item:15438:844", 1, true), "exclude the permanent enchant")
+            stats.ITEM_MOD_SPELL_DAMAGE_DONE = 25
+            stats.ITEM_MOD_SPELL_HEALING_DONE = 25
+        end
+        return stats
+    end
+    return rawStats(link)
+end
+_G.C_TooltipInfo = { GetHyperlink = function(link)
+    if link == "item:15438" then return { lines = { { leftText = "Supreme Gloves" } } } end
+    if link == "item:15438:0:0:0:0:0:-999:42" then
+        return { lines = {
+            { leftText = "Supreme Gloves of Magic" },
+            { leftText = "|cffffffff+25 Spell Damage|r" },
+            { leftText = "+25 Spell Healing" },
+        } }
+    end
+end }
+GetInventoryItemLink = function(unit, slot) return slot == 10 and magicLink or rawInventory(unit, slot) end
+ForeverBiSCharDB = { gearWeights = "lvl" }
+bags[0][1] = slashers
+event("PLAYER_EQUIPMENT_CHANGED", 10)
+local slashersButton, slashersIcons = button()
+overlay(slashersButton, { bag = 0, slot = 1, info = C_Container.GetContainerItemInfo(0, 1) })
+local feralIcons = "Ability_Druid_CatForm,Ability_Racial_BearForm"
+assert(shown(slashersIcons) == feralIcons, "suffix in equipped tooltip beats Slashers for Balance only")
+GameTooltip.GetOwner = function() return slashersButton end
+GameTooltip.GetItem = function() return "Gargoyle Slashers", slashersLink end
+tipUpdate(GameTooltip)
+assert(lines[#lines] == "Best owned: Feral Cat, Feral Bear")
+
+nativeDamage = true
+_G.C_TooltipInfo = nil
+event("PLAYER_EQUIPMENT_CHANGED", 10)
+assert(shown(slashersIcons) == feralIcons, "native suffix spell damage also beats Slashers for Balance only")
+print("Mock runtime: Gargoyle Slashers are best for Cat and Bear, not Balance, against Supreme Gloves of Magic")
+
+local eye, icon, medallion = 13968, 270276, 270275
+local glovesInstant, glovesStats = C_Item.GetItemInfoInstant, C_Item.GetItemStats
+C_Item.GetItemInfoInstant = function(id)
+    if id == eye or id == icon or id == medallion then return id, "Armor", "Misc", "INVTYPE_TRINKET", nil, 4, 0 end
+    return glovesInstant(id)
+end
+C_Item.GetItemStats = function(link)
+    if link == "item:13968" then return {} end
+    return glovesStats(link)
+end
+UnitFactionGroup = function() return "Alliance" end
+worn[13], worn[14], bags[0][1] = eye, icon, medallion
+event("PLAYER_EQUIPMENT_CHANGED", 13)
+local medallionButton, medallionIcons = button()
+overlay(medallionButton, { bag = 0, slot = 1, info = C_Container.GetContainerItemInfo(0, 1) })
+local medallionBadges = shown(medallionIcons)
+assert(not medallionBadges:find("Spell_Nature_StarFall", 1, true), "equipped trinkets beat Medallion for Balance")
+assert(medallionBadges:find("Ability_Racial_BearForm", 1, true), "Medallion still upgrades the Bear trinket pair")
+print("Mock runtime: Vilebranch Medallion does not upgrade the equipped Balance trinket pair")

@@ -13,8 +13,8 @@ local statKeys = {
     ITEM_MOD_DODGE_RATING_SHORT = 13, ITEM_MOD_HIT_RATING_SHORT = 31, ITEM_MOD_CRIT_RATING_SHORT = 32,
     ITEM_MOD_HASTE_RATING_SHORT = 36, ITEM_MOD_EXPERTISE_RATING_SHORT = 37,
     ITEM_MOD_ATTACK_POWER_SHORT = 38, ITEM_MOD_FERAL_ATTACK_POWER_SHORT = 38,
-    ITEM_MOD_HEALING_DONE_SHORT = 41, ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = 42, ITEM_MOD_MANA_REGENERATION_SHORT = 43,
-    ITEM_MOD_SPELL_POWER_SHORT = 45, ITEM_MOD_EXTRA_ARMOR_SHORT = 50, ITEM_MOD_BONUS_ARMOR_SHORT = 50,
+    ITEM_MOD_HEALING_DONE_SHORT = 41, ITEM_MOD_MANA_REGENERATION_SHORT = 43,
+    ITEM_MOD_EXTRA_ARMOR_SHORT = 50, ITEM_MOD_BONUS_ARMOR_SHORT = 50,
     ITEM_MOD_NATURE_DAMAGE_SHORT = 86, ITEM_MOD_ARCANE_DAMAGE_SHORT = 89,
     RESISTANCE0_NAME = "armor", ITEM_MOD_ARMOR_SHORT = "armor",
 }
@@ -46,8 +46,14 @@ local function weight(weights, stat)
     return weights[tostring(stat)] or 0
 end
 
+function Scoring.liveSpellDamage(stats)
+    if not stats then return 0 end
+    return (stats.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT or stats.ITEM_MOD_SPELL_DAMAGE_DONE or 0)
+        + (stats.ITEM_MOD_SPELL_POWER_SHORT or stats.ITEM_MOD_SPELL_POWER or 0)
+end
+
 local function liveScore(stats, weights)
-    local total = 0
+    local total = Scoring.liveSpellDamage(stats) * weight(weights, 42)
     for name, value in pairs(stats or {}) do
         local stat = statKeys[name]
         if stat then total = total + value * weight(weights, stat) end
@@ -55,7 +61,7 @@ local function liveScore(stats, weights)
     return total
 end
 
-local function itemStats(id, weights, melee)
+local function itemStats(id, weights)
     local row = ns.gear[id]
     if not row then return nil end
     local stats, armor = row:match("^[^;]*;[^;]*;[^;]*;[^;]*;([^;]*);[^;]*;([^;]*)")
@@ -65,7 +71,12 @@ local function itemStats(id, weights, melee)
         total = total + tonumber(value) * weight(weights, stat)
         hasHit = hasHit or stat == "31"
     end
-    for token in (ns.gfExtra[id] or ""):gmatch("%S+") do
+    return total, hasHit
+end
+
+local function extraStats(extra, weights, melee, hasHit)
+    local total = 0
+    for token in extra:gmatch("%S+") do
         local kind = token:sub(1, 1)
         if kind == "h" and not hasHit then
             total = total + (tonumber(token:sub(2)) or 0) * weight(weights, 31)
@@ -86,14 +97,19 @@ end
 function Scoring.score(item, spec, mode)
     local profile = profiles[spec]
     local weights = profile and ns.gearWeights[profile][mode] or cat
-    local exact = itemStats(item.id, weights, spec ~= "Balance")
-    if not exact then
-        return item.live and liveScore(item.live, weights) or nil
-    end
     local listed = profile and indexed[profile .. ":" .. mode][item.id]
-    if listed and math.abs(listed - exact) > 0.51 then exact = listed end
-    if item.live and item.base then
+    local extra = ns.gfExtra[item.id]
+    local exact, hasHit = itemStats(item.id, weights)
+    local packed = exact ~= nil
+    if not packed then
+        if not listed and not item.live and not extra then return end
+        exact = liveScore(item.live, weights)
+        hasHit = item.live and item.live.ITEM_MOD_HIT_RATING_SHORT
+    end
+    if extra then exact = exact + extraStats(extra, weights, spec ~= "Balance", hasHit) end
+    if listed and (not packed or math.abs(listed - exact) > 0.51) then exact = listed end
+    if packed and item.live and item.base then
         exact = exact + liveScore(item.live, weights) - liveScore(item.base, weights)
     end
-    return exact
+    return exact + (item.tooltipSpellDelta or 0) * weight(weights, 42)
 end
