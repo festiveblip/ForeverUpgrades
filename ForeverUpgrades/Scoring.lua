@@ -29,6 +29,52 @@ function Scoring.flbVerdict(api, line, link, carried)
     return gain >= api.UPGRADE_GAIN or gain == 0 and carried and ownedScope, gain
 end
 
+function Scoring.weaponSetup(api, lines, owned, identify, request)
+    local pools, results = {}, {}
+    local function value(line, link, hand)
+        local id = identify(link)
+        if not id then return end
+        local gain, loading = api.GetGain(link, line.index, { carried = false })
+        if loading then request(id) end
+        if gain == nil or loading then return nil, loading end
+        local score
+        score, loading = api.ScoreItem(link, hand == "off", line.index)
+        if loading then request(id) end
+        return score, loading
+    end
+    for spec, line in pairs(lines) do
+        local pool = {}
+        pools[spec], results[spec] = pool, {}
+        for _, item in ipairs(owned) do
+            local score, loading = value(line, item.link, item.hand)
+            if loading then pool.loading = true end
+            if score and (not pool[item.hand] or score > pool[item.hand]) then pool[item.hand] = score end
+        end
+        pool.offBonus = math.max(0, pool.off or 0)
+        pool.best = math.max(0, pool.two or 0, pool.main and pool.main + pool.offBonus or 0)
+    end
+    return function(spec, link, hand, carried)
+        local pool = pools[spec]
+        if not pool then return false end
+        if pool.loading then return false, nil, true end
+        local entry = results[spec][link]
+        if not entry then
+            local score, loading = value(lines[spec], link, hand)
+            local total
+            if score and not loading then
+                if hand == "two" then total = score
+                elseif hand == "main" then total = score + pool.offBonus
+                elseif pool.main then total = pool.main + score end
+            end
+            entry = { gain = total and total - pool.best, loading = loading }
+            results[spec][link] = entry
+        end
+        local gain = entry.gain
+        if gain == nil then return false, nil, entry.loading end
+        return gain >= api.UPGRADE_GAIN or carried and math.abs(gain) < 0.000001, gain
+    end
+end
+
 local profiles = { Balance = "11:1", ["Feral Bear"] = "11:2" }
 local cat = { ["3"] = 2.50, ["4"] = 2.20, ["31"] = 4.03, ["32"] = 2.25, ["36"] = 0.96, ["38"] = 1 }
 

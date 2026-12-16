@@ -87,3 +87,49 @@ assert(groups[1].items[1].gains[1] == 0.05 and not groups[1].items[1].gains[2]
     and groups[1].items[1].gains[3] == 12)
 assert(checked["1"] == 3 and not checked["5"])
 print("Dungeon loot: confirmed sources, boss groups, pending data and prospective FLB verdicts passed")
+
+assert(loadfile("ForeverUpgrades/Data/Loot.lua"))("ForeverUpgrades", ns)
+local scholo
+for _, instance in ipairs(ns.DungeonLoot.catalog(ns.lootDB.inst)) do
+    if instance.name == "Scholomance" then scholo = instance end
+end
+assert(scholo.label == "Scholomance (58-60)")
+local ordered = ns.DungeonLoot.catalog({
+    { name = "A Raid", kind = "raid", lv = "30-40", bosses = {} },
+    { name = "B Dungeon", kind = "dungeon", lv = "30-40", bosses = {} },
+    { name = "Z Dungeon", kind = "dungeon", lv = "20-60", bosses = {} },
+    { name = "Y Dungeon", kind = "dungeon", lv = "30-38", bosses = {} },
+})
+assert(ordered[1].name == "Z Dungeon" and ordered[2].name == "Y Dungeon"
+    and ordered[3].name == "B Dungeon" and ordered[4].name == "A Raid")
+
+local scores = { [13937] = 90, [1] = 60, [2] = 20, [3] = 99, [4] = 75, [5] = 45 }
+local weaponAPI = { UPGRADE_GAIN = 0.05,
+    GetGain = function(link, _, opts)
+        assert(not opts.carried)
+        if link ~= 3 then return -1 end
+    end,
+    ScoreItem = function(link, off)
+        assert(link ~= 3 and off == (link == 2 or link == 5))
+        return scores[link]
+    end,
+}
+local function weapons(owned)
+    return scoring.weaponSetup(weaponAPI, { Balance = { index = 1 } }, owned, function(link) return link end,
+        function() error("fixture is already cached") end)
+end
+local main, off, staff = { link = 1, hand = "main" }, { link = 2, hand = "off" }, { link = 13937, hand = "two" }
+local upgrade = weapons({ main, off })
+local staffGroups = ns.DungeonLoot.upgrades(scholo, function(id)
+    if id == 13937 then return { name = "Headmaster's Charge", link = id } end
+end, function(link, spec, carried) return upgrade(spec, link, "two", carried) end)
+assert(#staffGroups == 1 and staffGroups[1].name == "Darkmaster Gandling" and staffGroups[1].items[1].gains[1] == 10)
+upgrade = weapons({ staff, main, off })
+local wins, gain = upgrade("Balance", 4, "main", false)
+assert(wins and gain == 5)
+wins, gain = upgrade("Balance", 5, "off", false)
+assert(wins and gain == 15)
+assert(not upgrade("Balance", 13937, "two", false) and upgrade("Balance", 13937, "two", true))
+assert(not upgrade("Balance", 3, "two", false) and not weapons({ staff })("Balance", 5, "off", false))
+print("Weapon setups: Scholomance staff, one-hand and off-hand upgrades, ties and usability passed")
+print("Dungeon selector: Forever ranges and level ordering passed")

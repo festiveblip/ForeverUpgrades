@@ -9,6 +9,13 @@ local aliases = {
     ["the temple of atal'hakkar"] = "sunken temple",
 }
 
+-- Forever Leveling BiS 1.18.1, Data/Tables.lua (ranges missing from ForeverDB's loot snapshot).
+local extraLevels = {
+    ["alcaz prison"] = "48-53", ["blackmaw hold"] = "55-60", ["hyjal summit"] = "60",
+    ["krol'dok stronghold"] = "40-45", ["the barrow deeps"] = "60",
+    ["the drowned city"] = "35-40", ["the shaper's terrace"] = "60",
+}
+
 local function instanceKey(name)
     local key = name:lower():gsub("^blackrock spire: .+", "blackrock spire")
         :gsub("^scarlet monastery: .+", "scarlet monastery")
@@ -40,16 +47,24 @@ end
 
 function DungeonLoot.catalog(data, itemText, getSources)
     local instances, byName, itemIDs = {}, {}, {}
-    local function addInstance(name, kind)
+    local function addInstance(name, kind, levels)
         local key = instanceKey(name)
         if not byName[key] then
-            local instance = { name = name, kind = kind, groups = {}, byBoss = {} }
+            levels = levels or extraLevels[key]
+            local min, max
+            if levels then min, max = levels:match("^(%d+)%-?(%d*)$") end
+            min, max = tonumber(min), tonumber(max)
+            local instance = {
+                name = name, kind = kind, groups = {}, byBoss = {},
+                min = min or math.huge, max = max or min or math.huge,
+                label = levels and (name .. " (" .. levels .. ")") or name,
+            }
             instances[#instances + 1], byName[key] = instance, instance
         end
         return byName[key]
     end
     for _, instance in ipairs(data) do
-        local entry = addInstance(instance.name, instance.kind)
+        local entry = addInstance(instance.name, instance.kind, instance.lv)
         for _, boss in ipairs(instance.bosses) do addConfirmed(entry, boss.name, boss.loot, itemIDs) end
         addConfirmed(entry, "Instance trash", instance.trash, itemIDs)
     end
@@ -71,6 +86,8 @@ function DungeonLoot.catalog(data, itemText, getSources)
         table.sort(instance.groups, function(a, b) return a.name < b.name end)
     end
     table.sort(instances, function(a, b)
+        if a.min ~= b.min then return a.min < b.min end
+        if a.max ~= b.max then return a.max < b.max end
         if a.kind ~= b.kind then return a.kind == "dungeon" end
         return a.name < b.name
     end)

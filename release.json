@@ -1,9 +1,9 @@
 {
   "releases": [
     {
-      "name": "ForeverUpgrades 1.1.5",
-      "version": "1.1.5",
-      "filename": "ForeverUpgrades-v1.1.5.zip",
+      "name": "ForeverUpgrades 1.1.6",
+      "version": "1.1.6",
+      "filename": "ForeverUpgrades-v1.1.6.zip",
       "nolib": false,
       "metadata": [
         { "flavor": "forever", "interface": 16001 }

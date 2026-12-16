@@ -5,6 +5,7 @@ local db, bankOpen, queued, ready, ellesmere
 local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
 local ownedBySlot, prospects, scoringMode = {}, {}
 local scoringAPI, scoringLines
+local weaponVerdict
 local buttons = setmetatable({}, { __mode = "k" })
 local tooltipOwners = setmetatable({}, { __mode = "kv" })
 local stock = setmetatable({}, { __mode = "k" })
@@ -200,11 +201,23 @@ local function score(item, spec)
     return Scoring.score(item, spec, scoringMode)
 end
 
+local weaponHands = {
+    INVTYPE_2HWEAPON = "two", INVTYPE_WEAPON = "main",
+    INVTYPE_WEAPONMAINHAND = "main", INVTYPE_HOLDABLE = "off",
+}
+
+local function weaponHand(link)
+    local id = itemID(link)
+    return id and weaponHands[select(4, C_Item.GetItemInfoInstant(id))]
+end
+
 local function flbVerdict(link, spec, carried)
+    local hand = weaponVerdict and weaponHand(link)
+    if hand then return weaponVerdict(spec, link, hand, carried) end
     local badge, gain, loading = Scoring.flbVerdict(scoringAPI, scoringLines[spec], link, carried)
     local id = loading and itemID(link)
     if id then requestItem(id) end
-    return badge, gain
+    return badge, gain, loading
 end
 
 local function flbSpecs(link, carried)
@@ -447,11 +460,24 @@ local function refresh()
     ownedBySlot, prospects, scoringMode = {}, {}, nil
     scoringLines = Scoring.tooltipLines(scoringAPI)
     if bankOpen then scanBank() end
-    if db.enabled and select(2, UnitClass("player")) == "DRUID" then
+    weaponVerdict = nil
+    local function collectWeapons(weapons, link)
+        local hand = weaponHand(link)
+        if hand then weapons[#weapons + 1] = { link = link, hand = hand } end
+    end
+    local druid = select(2, UnitClass("player")) == "DRUID"
+    local weaponScores = druid and scoringAPI and type(scoringAPI.ScoreItem) == "function"
+    local weapons, carried = {}, {}
+    if weaponScores then
+        for slot = 16, 17 do collectWeapons(weapons, GetInventoryItemLink("player", slot)) end
+    end
+    if druid and (db.enabled or weaponScores) then
         local items = {}
         local function owned(bag, slot, link)
             local key = slotKey(bag, slot)
-            if scoringAPI then markOwned(key, link, flbSpecs(link, true))
+            if scoringAPI then
+                if weaponScores then collectWeapons(weapons, link) end
+                if db.enabled then carried[key] = link end
             else include(items, link, key, false) end
         end
         if not scoringAPI then
@@ -477,8 +503,14 @@ local function refresh()
         for bag, tab in pairs(db.bank) do
             for slot, link in pairs(tab) do owned(bag, slot, link) end
         end
+        if weaponScores then
+            weaponVerdict = Scoring.weaponSetup(scoringAPI, scoringLines, weapons, itemID, requestItem)
+        end
+        for key, link in pairs(carried) do markOwned(key, link, flbSpecs(link, true)) end
         table.sort(items, function(a, b) return a.key < b.key end)
-        scoringMode = Scoring.mode(UnitLevel("player"), ForeverBiSCharDB and ForeverBiSCharDB.gearWeights)
+        if db.enabled then
+            scoringMode = Scoring.mode(UnitLevel("player"), ForeverBiSCharDB and ForeverBiSCharDB.gearWeights)
+        end
         local winners = Rules.select(items, Scoring.specs, score)
         for _, item in ipairs(items) do
             local pool = ownedBySlot[item.slot] or {}
@@ -491,7 +523,7 @@ local function refresh()
         if state.stock then state.link, state.bound = bagRecord(state.bag, state.slot) end
         paint(state)
     end
-    ns.Dungeons.refresh(scoringAPI, scoringLines)
+    ns.Dungeons.refresh(scoringAPI, scoringLines, flbVerdict)
 end
 
 local function schedule()
@@ -641,7 +673,7 @@ SlashCmdList.FOREVERUPGRADES = function(message)
         debugItem(args)
         return
     elseif command == "dungeons" or command == "dg" then
-        ns.Dungeons.toggle(args, scoringAPI, scoringLines)
+        ns.Dungeons.toggle(args, scoringAPI, scoringLines, flbVerdict)
         return
     else
         print(versionLabel() .. " — /fup toggle | /fup refresh | /fup status | /fup debug <item link> | /fup dungeons")

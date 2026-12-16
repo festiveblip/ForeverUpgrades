@@ -4,7 +4,7 @@ local Dungeons = {}
 ns.Dungeons = Dungeons
 
 local window, instances, selected, dropdown, scroll, content, status
-local api, lines, sourceProvider
+local api, lines, verdict, sourceProvider
 local rows, pending, failed = {}, {}, {}
 local width, rowHeight = 592, 28
 
@@ -118,9 +118,7 @@ local function render(resetScroll)
     elseif #selected.groups == 0 then
         status:SetText("No confirmed Forever drops are recorded for this instance.")
     else
-        local groups, count, loading = DungeonLoot.upgrades(selected, resolve, function(link, spec, carried)
-            return Scoring.flbVerdict(api, lines[spec], link, carried)
-        end)
+        local groups, count, loading = DungeonLoot.upgrades(selected, resolve, verdict)
         if count == 0 then
             status:SetText(loading and "Waiting for item data…" or "No upgrades for your configured specs.")
         else
@@ -200,13 +198,8 @@ local function build()
     dropdown:SetDefaultText("Select a dungeon or raid")
     dropdown:SetupMenu(function(_, root)
         root:SetScrollMode(360)
-        local section
         for _, instance in ipairs(instances or {}) do
-            if instance.kind ~= section then
-                section = instance.kind
-                root:CreateTitle(section == "dungeon" and "Dungeons" or "Raids")
-            end
-            root:CreateRadio(instance.name, function(entry) return selected == entry end, selectInstance, instance)
+            root:CreateRadio(instance.label, function(entry) return selected == entry end, selectInstance, instance)
         end
     end)
 
@@ -240,14 +233,14 @@ local function build()
     window:Hide()
 end
 
-function Dungeons.refresh(provider, configured)
-    api, lines = provider, configured
+function Dungeons.refresh(provider, configured, compare)
+    api, lines, verdict = provider, configured, compare
     render()
 end
 
-function Dungeons.toggle(name, provider, configured)
+function Dungeons.toggle(name, provider, configured, compare)
     if not window then build() end
-    api, lines = provider, configured
+    api, lines, verdict = provider, configured, compare
     updateCatalog()
     if name ~= "" then
         local match
