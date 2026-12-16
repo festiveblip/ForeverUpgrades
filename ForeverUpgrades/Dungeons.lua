@@ -194,11 +194,16 @@ local function build()
 
     dropdown = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
     dropdown:SetPoint("TOPLEFT", 20, -48)
-    dropdown:SetSize(290, 28)
+    dropdown:SetSize(390, 28)
     dropdown:SetDefaultText("Select a dungeon or raid")
     dropdown:SetupMenu(function(_, root)
         root:SetScrollMode(360)
+        local section
         for _, instance in ipairs(instances or {}) do
+            if instance.kind ~= section then
+                section = instance.kind
+                root:CreateTitle(section == "dungeon" and "Dungeons" or "Raids")
+            end
             root:CreateRadio(instance.label, function(entry) return selected == entry end, selectInstance, instance)
         end
     end)

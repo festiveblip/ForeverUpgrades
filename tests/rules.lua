@@ -96,12 +96,55 @@ end
 assert(scholo.label == "Scholomance (58-60)")
 local ordered = ns.DungeonLoot.catalog({
     { name = "A Raid", kind = "raid", lv = "30-40", bosses = {} },
+    { name = "Z Early Raid", kind = "raid", lv = "10-20", bosses = {} },
     { name = "B Dungeon", kind = "dungeon", lv = "30-40", bosses = {} },
     { name = "Z Dungeon", kind = "dungeon", lv = "20-60", bosses = {} },
     { name = "Y Dungeon", kind = "dungeon", lv = "30-38", bosses = {} },
 })
 assert(ordered[1].name == "Z Dungeon" and ordered[2].name == "Y Dungeon"
-    and ordered[3].name == "B Dungeon" and ordered[4].name == "A Raid")
+    and ordered[3].name == "B Dungeon" and ordered[4].name == "Z Early Raid" and ordered[5].name == "A Raid")
+
+local byName = {}
+for _, instance in ipairs(ns.DungeonLoot.catalog(ns.lootDB.inst)) do byName[instance.name] = instance end
+local function hasLoot(instance, boss, id)
+    local group = instance and instance.byBoss[boss:lower()]
+    for _, item in ipairs(group and group.ids or {}) do if item == id then return true end end
+end
+local wingBosses = {
+    { "Dire Maul: East", "Alzzin the Wildshaper", "54-60" },
+    { "Dire Maul: West", "Prince Tortheldrin", "56-60" },
+    { "Dire Maul: North", "King Gordok", "56-60" },
+    { "Stratholme: Live (Main Gate)", "Balnazzar", "58-60" },
+    { "Stratholme: Undead (Service Entrance)", "Baron Rivendare", "58-60" },
+    { "Blackrock Spire: Lower", "War Master Voone", "55-60" },
+    { "Blackrock Spire: Upper", "General Drakkisath", "59-60" },
+    { "Scarlet Monastery: Graveyard", "Bloodmage Thalnos", "30-38" },
+    { "Scarlet Monastery: Library", "Arcanist Doan", "33-41" },
+    { "Scarlet Monastery: Armory", "Herod", "36-44" },
+    { "Scarlet Monastery: Cathedral", "High Inquisitor Whitemane", "38-46" },
+}
+for _, expected in ipairs(wingBosses) do
+    local instance = byName[expected[1]]
+    local group = assert(instance.byBoss[expected[2]:lower()])
+    assert(instance.label == expected[1] .. " (" .. expected[3] .. ")" and #group.ids > 0)
+end
+assert(not byName["Dire Maul"] and not byName.Stratholme)
+assert(hasLoot(byName["Blackrock Spire: Upper"], "General Drakkisath", 22269))
+assert(not hasLoot(byName["Blackrock Spire: Lower"], "General Drakkisath", 22269))
+assert(hasLoot(byName["Dire Maul: North"], "Instance trash", 251452))
+assert(not hasLoot(byName["Dire Maul: Shared loot"], "Instance trash", 251452))
+assert(hasLoot(byName["Stratholme: Live (Main Gate)"], "Grand Crusader Dathrohan", 13353))
+local splitLoot = ns.DungeonLoot.catalog({
+    { name = "Blackrock Spire", kind = "dungeon", lv = "55-60", bosses = {}, trash = "1:10:f;2:10:f" },
+}, "", function(id)
+    if id == 1 then
+        return { { type = "drop", zone = "Blackrock Spire: Upper", zoneId = 1583, npc = "Trash" } }
+    end
+end)
+assert(#splitLoot == 3)
+assert(hasLoot(splitLoot[2], "Instance trash", 2) and not hasLoot(splitLoot[2], "Instance trash", 1))
+assert(hasLoot(splitLoot[3], "Instance trash", 1) and not hasLoot(splitLoot[1], "Instance trash", 1))
+print("Dungeon wings: all 11 level ranges and boss loot routes; explicit and shared trash passed")
 
 local scores = { [13937] = 90, [1] = 60, [2] = 20, [3] = 99, [4] = 75, [5] = 45 }
 local weaponAPI = { UPGRADE_GAIN = 0.05,

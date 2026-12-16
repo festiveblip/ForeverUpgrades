@@ -15,7 +15,7 @@ Use `/fup dungeons` (or `/fup dg`) and select a dungeon or raid to see upgrades 
 
 The browser combines FLB's named dungeon/raid drop sources for known item IDs with confirmed Forever drops from the bundled ForeverDB loot snapshot, including explicitly identified instance trash. It does not assume Classic drop tables or list unconfirmed clues, so an instance with incomplete source data may omit drops.
 
-The selector sorts by minimum then maximum level, with dungeons before raids at the same range. Ranges come from the ForeverDB loot snapshot, with missing known ranges filled from FLB's Forever instance data.
+The selector has separate **Dungeons** and **Raids** sections, each sorted by minimum then maximum level. Dire Maul, Stratholme, Blackrock Spire, and Scarlet Monastery have separate wing entries. If the sources tie a drop to the instance but not to a specific wing, look under **Shared loot**. Ranges come from ForeverDB's loot and wing data, with missing instance ranges filled from FLB's Forever instance data.
 
 ## Scoring
 
