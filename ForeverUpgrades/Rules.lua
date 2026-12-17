@@ -58,6 +58,16 @@ function Rules.best(pool, spec, score, excluded)
     return a, b, nil, scores
 end
 
+function Rules.prospectiveGain(item, value, pool, scores, baseline)
+    local total = value
+    if paired[item.slot] then
+        for _, owned in ipairs(pool) do
+            if pairFits(item, owned) then total = math.max(total, value + (scores[owned] or 0)) end
+        end
+    end
+    return total - baseline
+end
+
 function Rules.select(items, specs, score)
     local marks, buckets = {}, {}
     for _, item in ipairs(items) do

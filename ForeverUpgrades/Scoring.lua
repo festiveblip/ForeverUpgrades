@@ -29,6 +29,50 @@ function Scoring.flbVerdict(api, line, link, carried)
     return gain >= api.UPGRADE_GAIN or gain == 0 and carried and ownedScope, gain
 end
 
+function Scoring.ownedUpgrades(api, lines, owned, request)
+    local baselines, results = {}, {}
+    for spec in pairs(lines) do baselines[spec], results[spec] = {}, {} end
+    local function value(item, line)
+        if not item.link then return nil, true end
+        local eligible, loading = api.GetGain(item.link, line.index, { carried = false })
+        local score
+        if eligible ~= nil and not loading then
+            score, loading = api.ScoreItem(item.link, false, line.index)
+        end
+        if loading then request(item.id) end
+        return score, loading
+    end
+    return function(spec, item)
+        local line = lines[spec]
+        if not line then return false end
+        local result = results[spec][item.link]
+        if not result then
+            local pool = owned[item.slot] or {}
+            local baseline = baselines[spec][item.slot]
+            if not baseline then
+                local waiting = false
+                local first, second, _, scores = ns.Rules.best(pool, spec, function(entry)
+                    local score, loading = value(entry, line)
+                    waiting = waiting or loading
+                    return score or 0
+                end)
+                baseline = {
+                    score = (first and scores[first] or 0) + (second and scores[second] or 0),
+                    scores = scores, waiting = waiting,
+                }
+                baselines[spec][item.slot] = baseline
+            end
+            local score, waiting = value(item, line)
+            result = { waiting = waiting or baseline.waiting }
+            if score and not result.waiting then
+                result.gain = ns.Rules.prospectiveGain(item, score, pool, baseline.scores, baseline.score)
+            end
+            results[spec][item.link] = result
+        end
+        return result.gain ~= nil and result.gain >= api.UPGRADE_GAIN, result.gain, result.waiting
+    end
+end
+
 function Scoring.weaponSetup(api, lines, owned, identify, request)
     local pools, results = {}, {}
     local function value(line, link, hand)

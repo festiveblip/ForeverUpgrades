@@ -5,7 +5,7 @@ local db, bankOpen, queued, ready, ellesmere
 local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
 local ownedBySlot, prospects, scoringMode = {}, {}
 local scoringAPI, scoringLines
-local weaponVerdict
+local weaponVerdict, ownedVerdict
 local buttons = setmetatable({}, { __mode = "k" })
 local tooltipOwners = setmetatable({}, { __mode = "kv" })
 local stock = setmetatable({}, { __mode = "k" })
@@ -211,9 +211,41 @@ local function weaponHand(link)
     return id and weaponHands[select(4, C_Item.GetItemInfoInstant(id))]
 end
 
+local function flbItem(link, slot, knownID)
+    local id = itemID(link) or knownID
+    if not id then return end
+    if not slot then
+        local loc = select(4, C_Item.GetItemInfoInstant(id))
+        if not loc then
+            requestItem(id)
+            return nil, true
+        end
+        slot = groups[loc]
+    end
+    if not slot or slot == "hands" then return end
+    local extra = ns.gearItems[id]
+    local limit, max
+    if C_Item.GetItemUniqueness then limit, max = C_Item.GetItemUniqueness(id) end
+    if not link then requestItem(id) end
+    return {
+        id = id, link = link, slot = slot,
+        unique = extra and extra[4] == 1 or C_Item.GetItemUniquenessByID and C_Item.GetItemUniquenessByID(id),
+        limit = limit and limit ~= 0 and limit or extra and extra[5] ~= 0 and extra[5] or nil,
+        limitMax = max,
+    }
+end
+
 local function flbVerdict(link, spec, carried)
     local hand = weaponVerdict and weaponHand(link)
     if hand then return weaponVerdict(spec, link, hand, carried) end
+    if not carried then
+        if ownedVerdict then
+            local item, loading = flbItem(link)
+            if item then return ownedVerdict(spec, item) end
+            return false, nil, loading
+        end
+        return false
+    end
     local badge, gain, loading = Scoring.flbVerdict(scoringAPI, scoringLines[spec], link, carried)
     local id = loading and itemID(link)
     if id then requestItem(id) end
@@ -261,7 +293,7 @@ local function bagRecord(bag, slot)
         if not readable(bound) then bound = nil end
         return link, bound
     end
-    return nil, nil, info.itemID ~= nil
+    return nil, nil, info.itemID
 end
 
 local function scanBank()
@@ -460,35 +492,45 @@ local function refresh()
     ownedBySlot, prospects, scoringMode = {}, {}, nil
     scoringLines = Scoring.tooltipLines(scoringAPI)
     if bankOpen then scanBank() end
-    weaponVerdict = nil
+    weaponVerdict, ownedVerdict = nil, nil
     local function collectWeapons(weapons, link)
         local hand = weaponHand(link)
         if hand then weapons[#weapons + 1] = { link = link, hand = hand } end
     end
     local druid = select(2, UnitClass("player")) == "DRUID"
-    local weaponScores = druid and scoringAPI and type(scoringAPI.ScoreItem) == "function"
-    local weapons, carried = {}, {}
-    if weaponScores then
-        for slot = 16, 17 do collectWeapons(weapons, GetInventoryItemLink("player", slot)) end
+    local flbScores = druid and scoringAPI and type(scoringAPI.ScoreItem) == "function"
+    local weapons, flbGear, carried = {}, {}, {}
+    local function collectFLB(link, group, id)
+        collectWeapons(weapons, link)
+        local item = flbItem(link, group, id)
+        if item then
+            local pool = flbGear[item.slot] or {}
+            flbGear[item.slot] = pool
+            pool[#pool + 1] = item
+        end
     end
-    if druid and (db.enabled or weaponScores) then
+    if druid and (db.enabled or flbScores) then
         local items = {}
-        local function owned(bag, slot, link)
+        local function owned(bag, slot, link, _, id)
             local key = slotKey(bag, slot)
             if scoringAPI then
-                if weaponScores then collectWeapons(weapons, link) end
+                if flbScores then collectFLB(link, nil, id) end
                 if db.enabled then carried[key] = link end
             else include(items, link, key, false) end
         end
-        if not scoringAPI then
+        if not scoringAPI or flbScores then
             for slot, group in ipairs(equippedGroups) do
                 if group then
                     local link = GetInventoryItemLink("player", slot)
                     local id
                     if not itemID(link) then id = _G.GetInventoryItemID("player", slot) end
                     if not readable(id) then id = nil end
-                    if id then requestItem(id) end
-                    include(items, link, "worn:" .. slot, true, group, id)
+                    if flbScores then
+                        collectFLB(link, group, id)
+                    else
+                        if id then requestItem(id) end
+                        include(items, link, "worn:" .. slot, true, group, id)
+                    end
                 end
             end
         end
@@ -503,8 +545,9 @@ local function refresh()
         for bag, tab in pairs(db.bank) do
             for slot, link in pairs(tab) do owned(bag, slot, link) end
         end
-        if weaponScores then
+        if flbScores then
             weaponVerdict = Scoring.weaponSetup(scoringAPI, scoringLines, weapons, itemID, requestItem)
+            ownedVerdict = Scoring.ownedUpgrades(scoringAPI, scoringLines, flbGear, requestItem)
         end
         for key, link in pairs(carried) do markOwned(key, link, flbSpecs(link, true)) end
         table.sort(items, function(a, b) return a.key < b.key end)
@@ -610,7 +653,9 @@ local function debugItem(link)
             local line = scoringLines[spec]
             local badge, gain = flbVerdict(link, spec, carried)
             local value = line and scoringAPI.ScoreItem and scoringAPI.ScoreItem(link, false, line.index)
-            print(("%s [%s]: score %s, gain %s | %s"):format(spec, provider(spec, scoringMode),
+            local source = not carried and line and ("FLB line %d (best owned)"):format(line.index)
+                or provider(spec, scoringMode)
+            print(("%s [%s]: score %s, gain %s | %s"):format(spec, source,
                 value and ("%.2f"):format(value) or "unavailable", gain and ("%+.2f"):format(gain) or "unavailable",
                 badge and "badge" or "no badge"))
         end

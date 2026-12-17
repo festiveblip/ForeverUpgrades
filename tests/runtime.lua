@@ -443,8 +443,60 @@ for _, bag in ipairs({ 0, 6 }) do
 end
 local offerId = tonumber(rollLinks[1]:match("item:(%d+)"))
 prospectiveGain[offerId] = { 0.05, 0, -1 }
+scores[offerId] = { 0.05, 0, -1 }
 changed()
 event("BAG_UPDATE_DELAYED")
 showRoll(1)
 assert(shown(rollIcons) == balance, "acquisitions use FLB's new-copy verdict and never badge zero gain")
 print("Mock runtime: six reported regressions agree with FLB on bag and bank buttons; loot uses new-copy gain")
+
+local ring, ezra, flesh, bagRing, bankRing = 22433, 276396, 13373, 13001, 13178
+local baseInstant = C_Item.GetItemInfoInstant
+C_Item.GetItemInfoInstant = function(id)
+    if id == ring or id == ezra or id == flesh or id == bagRing or id == bankRing then
+        return id, "Armor", "Misc", "INVTYPE_FINGER", nil, 4, 0
+    end
+    return baseInstant(id)
+end
+scores[ring], scores[ezra], scores[flesh] = { 20.9 }, { 0 }, { 0 }
+scores[bagRing], scores[bankRing] = { 25 }, { 30 }
+for _, id in ipairs({ ring, ezra, flesh, bagRing, bankRing }) do
+    prospectiveGain[id] = { scores[id][1] }
+end
+local dungeonVerdict
+local refreshDungeons = ns.Dungeons.refresh
+ns.Dungeons.refresh = function(provider, configured, verdict)
+    dungeonVerdict = verdict
+    refreshDungeons(provider, configured, verdict)
+end
+local ringLink = "item:" .. ring
+local function dungeonGain()
+    local groups = ns.DungeonLoot.upgrades({ groups = { { name = "Darkmaster Gandling", ids = { ring } } } },
+        function() return { link = ringLink } end, dungeonVerdict)
+    return groups[1] and groups[1].items[1].gains[1]
+end
+worn[11], worn[12], rollLinks[1] = ezra, flesh, ringLink
+bags[0][1], bags[0][2], bags[6][1] = nil, nil, nil
+event("BAG_UPDATE_DELAYED")
+assert(dungeonGain() == 20.9)
+bags[0][1] = bagRing
+event("BAG_UPDATE_DELAYED")
+assert(dungeonGain() == 20.9, "one strong ring still leaves a weaker slot to replace")
+bags[0][2] = bankRing
+event("BAG_UPDATE_DELAYED")
+showRoll(1)
+assert(not dungeonGain() and shown(rollIcons) == "", "two stronger bag rings suppress dungeon and acquisition upgrades")
+
+bags[0][2], bags[6][1] = nil, bankRing
+event("BAG_UPDATE_DELAYED")
+event("BANKFRAME_CLOSED")
+event("BAG_UPDATE_DELAYED")
+showRoll(1)
+assert(not dungeonGain() and shown(rollIcons) == "", "closed-bank cache still counts toward the best ring pair")
+scores[bankRing][1] = 10
+changed()
+event("BAG_UPDATE_DELAYED")
+showRoll(1)
+assert(math.abs(dungeonGain() - 10.9) < 0.0001 and shown(rollIcons) == balance,
+    "a ring upgrades only the weaker ring of the best owned pair")
+print("Mock runtime: Scholomance rings and loot compare with the best pair across worn gear, bags and cached bank")
