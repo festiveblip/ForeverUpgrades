@@ -42,6 +42,8 @@ assert(ns.Rules.disenchantValue(110, 105, 100))
 assert(not ns.Rules.disenchantValue(105, 120, 100) and not ns.Rules.disenchantValue(105, 100, 120))
 assert(not ns.Rules.disenchantValue(105, 105, 100) and not ns.Rules.disenchantValue(105, 100, 105))
 assert(not ns.Rules.disenchantValue(105, nil, 100) and not ns.Rules.disenchantValue(105, 100, nil))
+assert(ns.Rules.disenchantValue(105, nil, 100, true) and ns.Rules.disenchantValue(105, 120, 100, true))
+assert(not ns.Rules.disenchantValue(105, nil, 105, true) and not ns.Rules.disenchantValue(105, nil, nil, true))
 
 local scoring = ns.Scoring
 assert(scoring.mode(59) == "lvl" and scoring.mode(60) == "pve" and scoring.mode(60, "pvp") == "pvp")

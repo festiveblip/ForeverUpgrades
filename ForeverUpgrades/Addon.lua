@@ -348,7 +348,8 @@ local function disenchantable(link)
     return quality and quality >= 2 and quality < 5
 end
 
-local function valueMarker(link, bound)
+local function valueMarker(state, specs)
+    local link, bound = state.link, state.bound
     local key = itemString(link)
     if not key then return end
     local api = TSM_API
@@ -365,7 +366,13 @@ local function valueMarker(link, bound)
         if disenchantable(link) then prices.destroy = price("Destroy") end
         priceCache[key] = prices
     end
-    if Rules.disenchantValue(prices.destroy, prices.market, prices.vendor) then return "disenchant", prices end
+    if state.prospective and bound ~= true and Enum.ItemBind then
+        local bindType = select(14, C_Item.GetItemInfo(link))
+        if bindType ~= nil and bindType == Enum.ItemBind.OnAcquire then bound = true end
+    end
+    if not specs and Rules.disenchantValue(prices.destroy, prices.market, prices.vendor, bound) then
+        return "disenchant", prices, bound
+    end
     if bound == false and Rules.vendorValue(prices.market, prices.vendor) then return "vendor" end
 end
 
@@ -415,7 +422,7 @@ end
 
 local function paint(state)
     local specs = ready and db.enabled and specsForState(state)
-    local value = ready and db.enabled and valueMarker(state.link, state.bound)
+    local value = ready and db.enabled and valueMarker(state, specs)
     paintSpecs(state, specs)
     if value and not state.valueIcon then
         state.valueIcon = state.host:CreateTexture(nil, "OVERLAY", nil, 7)
@@ -628,11 +635,14 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
     local specs
     if state and itemKey(state.link) == key then
         specs = specsForState(state)
-        local value, prices = valueMarker(link, state.bound)
+        local value, prices, bound = valueMarker(state, specs)
         if value == "disenchant" then
             local coin = _G.GetCoinTextureString or function(amount) return amount .. "c" end
-            tooltip:AddLine(("Disenchant value: %s · AH market: %s · Vendor: %s"):format(
-                coin(prices.destroy), coin(prices.market), coin(prices.vendor)), 1, 0.75, 0.35, true)
+            local line = bound
+                and ("Disenchant value: %s · Vendor: %s"):format(coin(prices.destroy), coin(prices.vendor))
+                or ("Disenchant value: %s · AH market: %s · Vendor: %s"):format(
+                    coin(prices.destroy), coin(prices.market), coin(prices.vendor))
+            tooltip:AddLine(line, 1, 0.75, 0.35, true)
         elseif value == "vendor" then
             tooltip:AddLine("Vendor value: TSM market is within 10% above vendor sell or lower.", 1, 0.75, 0.35, true)
         end

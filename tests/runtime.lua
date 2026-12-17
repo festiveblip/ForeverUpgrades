@@ -503,8 +503,12 @@ print("Mock runtime: Scholomance rings and loot compare with the best pair acros
 
 local deIcon, deItem, reagent = "INV_Enchant_Disenchant", 900005, 118
 local qualityInfo, classInfo = C_Item.GetItemInfo, C_Item.GetItemInfoInstant
+Enum.ItemBind = { None = 0, OnAcquire = 1, OnEquip = 2 }
 C_Item.GetItemInfo = function(link)
-    if link == "item:" .. deItem or link == "item:" .. reagent then return "Item", link, 2, 60, 1 end
+    if link == "item:" .. deItem then
+        return "Item", link, 2, 60, 1, nil, nil, nil, nil, nil, nil, nil, nil, Enum.ItemBind.OnAcquire
+    end
+    if link == "item:" .. reagent then return "Item", link, 2, 60, 1 end
     return qualityInfo(link)
 end
 C_Item.GetItemInfoInstant = function(id)
@@ -534,16 +538,30 @@ local function checkValue(id, bound, expected)
 end
 checkValue(deItem, false, deIcon)
 assert(deIcons[1].point == "TOPRIGHT", "DE uses the value corner, not the item level or spec strip")
+market = nil
 checkValue(deItem, true, deIcon)
 GameTooltip.GetOwner = function() return deButton end
 GameTooltip.GetItem = function() return "Item", "item:" .. deItem end
 tipUpdate(GameTooltip)
-assert(lines[#lines] == "Disenchant value: 200c · AH market: 105c · Vendor: 100c")
+assert(lines[#lines] == "Disenchant value: 200c · Vendor: 100c")
 rollLinks[1] = "item:" .. deItem
 showRoll(1)
-assert(shown(rollIcons) == deIcon, "acquisitions use the same DE value marker")
+assert(shown(rollIcons) == deIcon, "a bind-on-pickup roll doesn't need an AH price")
+MerchantFrameItem_UpdateQuality({ ItemButton = merchantButton }, rollLinks[1])
+assert(shown(merchantIcons) == deIcon, "prospective BoP is inferred from the item even without a roll flag")
+
+gains[deItem] = { 0.05 }
+checkValue(deItem, true, balance)
+gains[deItem] = nil
+scores[deItem], prospectiveGain[deItem] = { 1 }, { 1 }
+bags[0][1] = nil
+event("BAG_UPDATE_DELAYED")
+showRoll(1)
+assert(shown(rollIcons) == balance, "a prospective upgrade suppresses DE too")
+scores[deItem], prospectiveGain[deItem] = nil, nil
 market = 250
 checkValue(deItem, false, "")
+checkValue(deItem, true, deIcon)
 market, vendor = 105, 250
 checkValue(deItem, false, coin)
 market, vendor = nil, 100
@@ -552,4 +570,4 @@ market = 250
 checkValue(reagent, false, "")
 TSM_API = nil
 checkValue(deItem, false, "")
-print("Mock runtime: DE beats coin, works on soulbound gear and loot, and requires both prices and disenchantable gear")
+print("Mock runtime: bound DE ignores AH, unbound DE requires AH, and spec badges suppress DE")
