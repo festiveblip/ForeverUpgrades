@@ -70,10 +70,12 @@ local function expiration(link, log)
     trace(log, "ToItemString", item, itemError)
     if type(item) ~= "string" then return nil, nil, "no TSM item string" end
     local path, pathError = call(api.GetGroupPathByItem, item)
-    trace(log, "Group path", path, pathError)
+    local baseGroup = path == nil and pathError == nil
+    trace(log, "Group path", baseGroup and "Base Group" or path, pathError)
     local profile, profileError = call(api.GetActiveProfile)
     trace(log, "Active profile", profile, profileError)
-    if type(path) ~= "string" or path == "" then return nil, nil, "no TSM group" end
+    if baseGroup then path = "" end
+    if type(path) ~= "string" then return nil, nil, "TSM group lookup failed" end
     if type(profile) ~= "string" then return nil, nil, "no active TSM profile" end
 
     local prefix = "p@" .. profile .. "@userData@"
@@ -81,17 +83,21 @@ local function expiration(link, log)
     local names = tableOrEmpty(group.Auctioning)
     if log then trace(log, "Group Auctioning operations", table.concat(names, ", ")) end
     if not names[1] then return nil, nil, "no Auctioning operation" end
-    local items = tableOrEmpty(tsm[prefix .. "items"])
-    if items[item] ~= path then
-        local base = item:match("^i:%d+")
-        if not base then return nil, nil, "no base item string" end
-        local bonuses = tonumber(item:match("^i:%d+:[^:]*:(%d+):"))
-        local level = bonuses and bonuses > 0 and call(api.GetCustomPriceValue, "ItemLevel", item)
-        local levelItem = level and base .. "::i" .. level
-        item = levelItem and items[levelItem] == path and levelItem or base
+    if baseGroup then
+        trace(log, "Items-table match", "not required for Base Group")
+    else
+        local items = tableOrEmpty(tsm[prefix .. "items"])
+        if items[item] ~= path then
+            local base = item:match("^i:%d+")
+            if not base then return nil, nil, "no base item string" end
+            local bonuses = tonumber(item:match("^i:%d+:[^:]*:(%d+):"))
+            local level = bonuses and bonuses > 0 and call(api.GetCustomPriceValue, "ItemLevel", item)
+            local levelItem = level and base .. "::i" .. level
+            item = levelItem and items[levelItem] == path and levelItem or base
+        end
+        trace(log, "Items-table match", item, items[item])
+        if items[item] ~= path then return nil, nil, "no matching saved group item" end
     end
-    trace(log, "Items-table match", item, items[item])
-    if items[item] ~= path then return nil, nil, "no matching saved group item" end
     local operationKey = tsm["g@ @coreOptions@globalOperations"] and "g@ @userData@sharedOperations"
         or prefix .. "operations"
     local settings = tsm[operationKey]

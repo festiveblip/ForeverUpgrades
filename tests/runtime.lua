@@ -723,3 +723,32 @@ _G.UnitName = function() error("mock player lookup failure") end
 overlay(fishButton, fishData)
 assert(shown(fishIcons) == "", "a TSM exception cannot interrupt painting")
 print("Mock runtime: Raw Redgill uses the binding fallback and survives missing TSM relationships and name constants")
+
+_G.UnitName = function() return "Druid", "Surname" end
+TSM_API.GetGroupPathByItem = function() end
+fishDB["p@Default@userData@items"]["i:13758"] = nil
+local root = { Auctioning = { "Fish Sale", override = true } }
+fishDB["p@Default@userData@groups"][""] = root
+overlay(fishButton, fishData)
+assert(shown(fishIcons) == watch, "ungrouped Raw Redgill uses the Base Group limit")
+local function fishDebug()
+    local output = {}
+    _G.print = function(line) output[#output + 1] = line end
+    SlashCmdList.FOREVERUPGRADES("debug " .. fishLink)
+    _G.print = rawPrint
+    return table.concat(output, "\n")
+end
+local baseReport = fishDebug()
+assert(baseReport:find("Group path: Base Group", 1, true))
+assert(baseReport:find("Items-table match: not required for Base Group", 1, true))
+assert(baseReport:find("Result: watch (4/3)", 1, true))
+TSM_API.GetGroupPathByItem = function() error("group lookup unavailable") end
+overlay(fishButton, fishData)
+assert(shown(fishIcons) == "", "a failed group API call is not a Base Group item")
+assert(fishDebug():find("Result: no watch (TSM group lookup failed)", 1, true))
+TSM_API.GetGroupPathByItem = function() end
+root.Auctioning = { override = true }
+overlay(fishButton, fishData)
+assert(shown(fishIcons) == "", "no watch without Base Group Auctioning operations")
+assert(fishDebug():find("Result: no watch (no Auctioning operation)", 1, true))
+print("Mock runtime: ungrouped Raw Redgill uses Base Group Auctioning operations only after a successful group lookup")

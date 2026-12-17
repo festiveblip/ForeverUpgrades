@@ -3,7 +3,7 @@
 ## Title: ForeverUpgrades
 ## Notes: Best owned Druid gear and TSM vendor-value markers
 ## Author: ForeverUpgrades contributors
-## Version: 1.1.13
+## Version: 1.1.14
 ## OptionalDeps: ForeverBiS, ForeverLevelingBiS, EllesmereUI, EllesmereUIBags, EUIStandaloneBags, TradeSkillMaster
 ## SavedVariablesPerCharacter: ForeverUpgradesDB
 ## X-Credits: Data from ForeverDB.net (https://foreverdb.net)
