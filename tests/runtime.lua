@@ -600,6 +600,7 @@ TSM_API = {
         if source == "DBMarket" then return 105 end
         if source == "VendorSell" then return 100 end
         if source == "Destroy" then return destroy end
+        if source == "(0) + 1" then return 1 end
         local n = tonumber(source)
         if n and n > 0 then return n end
     end,
@@ -635,6 +636,9 @@ expiredCount = 3
 checkValue(deItem, false, coin)
 second.maxExpires = "0"
 checkValue(deItem, false, coin)
+second.maxExpires = "unknownsource"
+checkValue(deItem, false, coin .. "," .. watch)
+second.maxExpires = "0"
 second.postCap = "0"
 checkValue(deItem, false, coin .. "," .. watch)
 second.postCap, second.ignoreFactionrealm[UnitFactionGroup("player") .. " - PvP"] = "5", true
@@ -656,3 +660,66 @@ checkValue(deItem, false, coin)
 TSM_API = nil
 checkValue(deItem, false, "")
 print("Mock runtime: TSM expirations honor enabled operations, sale counts, and bag/bank marker layout")
+
+local fish, fishLink = 13758, "item:13758"
+local fishGroup = "Fish"
+local fishOp = { postCap = "5", maxExpires = "3" }
+local fishDB = {
+    ["p@Default@userData@groups"] = { [fishGroup] = { Auctioning = { "Fish Sale" } } },
+    ["p@Default@userData@items"] = { ["i:13758"] = fishGroup },
+    ["p@Default@userData@operations"] = { Auctioning = { ["Fish Sale"] = fishOp } },
+}
+_G.TradeSkillMasterDB, _G.Constants = fishDB, nil
+_G.UnitName = function() return "Druid", "Surname" end
+TSM_API = {
+    ToItemString = function() return "i:13758" end,
+    GetGroupPathByItem = function(item) if item == "i:13758" then return fishGroup end end,
+    GetActiveProfile = function() return "Default" end,
+    GetCustomPriceValue = function(source, item)
+        if item ~= "i:13758" then return end
+        if source == "NumExpires" then return 4 end
+        return tonumber(source)
+    end,
+}
+local containerInfo = C_Container.GetContainerItemInfo
+C_Container.GetContainerItemInfo = function(bag, slot)
+    local info = containerInfo(bag, slot)
+    if info and info.itemID == fish then info.isBound = nil end
+    return info
+end
+local fishBound = false
+_G.ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end }
+C_Item.IsBound = function(location)
+    assert(location.bag == 0 and location.slot == 1)
+    return fishBound
+end
+bags[0][1] = fish
+local fishButton, fishIcons = button()
+local fishData = { bag = 0, slot = 1, itemLink = fishLink }
+event("BAG_UPDATE_DELAYED")
+overlay(fishButton, fishData)
+assert(shown(fishIcons) == watch and shown(stockIcons) == watch)
+local trace = {}
+_G.print = function(line) trace[#trace + 1] = line end
+SlashCmdList.FOREVERUPGRADES("debug " .. fishLink)
+_G.print = rawPrint
+local report = table.concat(trace, "\n")
+for _, expected in ipairs({
+    "bound=false (EllesmereUI info.isBound unavailable → container isBound unavailable → C_Item.IsBound)",
+    "ToItemString: i:13758", "Group path: Fish", "Active profile: Default", "Group Auctioning operations: Fish Sale",
+    "Items-table match: i:13758 (Fish)", "Operation key: p@Default@userData@operations", "NumExpires: 4",
+    "Ignored: false", "postCap relationship: nil", "postCap [5]: 5", "maxExpires relationship: nil",
+    "maxExpires [3]: 3", "Result: watch (4/3)",
+}) do assert(report:find(expected, 1, true), expected) end
+fishBound = true
+overlay(fishButton, fishData)
+assert(shown(fishIcons) == "", "C_Item.IsBound true must not qualify as unbound")
+fishBound = false
+fishOp.ignorePlayer = { ["Druid Surname - " .. UnitFactionGroup("player") .. " - PvP"] = true }
+overlay(fishButton, fishData)
+assert(shown(fishIcons) == "", "missing Constants still uses the Forever space-separated character name")
+fishOp.ignorePlayer = nil
+_G.UnitName = function() error("mock player lookup failure") end
+overlay(fishButton, fishData)
+assert(shown(fishIcons) == "", "a TSM exception cannot interrupt painting")
+print("Mock runtime: Raw Redgill uses the binding fallback and survives missing TSM relationships and name constants")

@@ -283,15 +283,24 @@ local function prospectiveSpecs(link)
     return prospects[key] or nil
 end
 
+local function boundFlag(value)
+    if readable(value) and type(value) == "boolean" then return value end
+end
+
 local function bagRecord(bag, slot)
     local info = C_Container.GetContainerItemInfo(bag, slot)
     if not readable(info) or not info or not readable(info.itemID) then return end
     local link = readable(info.hyperlink) and info.hyperlink
     if not link then link = C_Container.GetContainerItemLink(bag, slot) end
     if itemID(link) then
-        local bound = info.isBound
-        if not readable(bound) then bound = nil end
-        return link, bound
+        local bound = boundFlag(info.isBound)
+        if bound ~= nil then return link, bound, nil, "C_Container.GetContainerItemInfo.isBound" end
+        if C_Item.IsBound and _G.ItemLocation and _G.ItemLocation.CreateFromBagAndSlot then
+            local ok, value = pcall(C_Item.IsBound, _G.ItemLocation:CreateFromBagAndSlot(bag, slot))
+            if ok then bound = boundFlag(value) end
+            return link, bound, nil, "container isBound unavailable → C_Item.IsBound"
+        end
+        return link, nil, nil, "container isBound and C_Item.IsBound unavailable"
     end
     return nil, nil, info.itemID
 end
@@ -471,7 +480,7 @@ function ns.PaintAcquisition(button, link, bound, owner, icon)
     paint(state)
 end
 
-local function render(button, host, bag, slot, link, bound, isStock)
+local function render(button, host, bag, slot, link, bound, isStock, boundSource)
     if not host then return end
     local state = buttons[button]
     if not state then
@@ -481,28 +490,32 @@ local function render(button, host, bag, slot, link, bound, isStock)
     state.key = bag and slot and slotKey(bag, slot)
     state.link, state.bound = link, bound
     state.bag, state.slot, state.stock = bag, slot, isStock
+    state.boundSource = boundSource
     paint(state)
 end
 
 local function euiPaint(button, data)
     local info, link = data.info, data.itemLink
-    local bound
-    if readable(info) and info then
-        if readable(info.isBound) then bound = info.isBound end
+    local bound, source = nil, "EllesmereUI info.isBound unavailable"
+    if readable(info) and type(info) == "table" then
+        bound = boundFlag(info.isBound)
+        if bound ~= nil then source = "EllesmereUI info.isBound" end
         if not itemString(link) then link = info.hyperlink end
-        if bound == nil and itemString(link) and data.bag and data.slot and data.slot > 0 then
-            local live, liveBound = bagRecord(data.bag, data.slot)
-            if itemString(live) == itemString(link) then bound = liveBound end
+    end
+    if bound == nil and itemString(link) and data.bag and data.slot and data.slot > 0 then
+        local live, liveBound, _, liveSource = bagRecord(data.bag, data.slot)
+        if itemKey(live) == itemKey(link) then
+            bound, source = liveBound, source .. " → " .. (liveSource or "container lookup unavailable")
         end
     end
-    render(button, button._textOverlay, data.bag, data.slot, link, bound)
+    render(button, button._textOverlay, data.bag, data.slot, link, bound, false, source)
 end
 
 local function stockPaint(container)
     for _, button in container:EnumerateValidItems() do
         local bag, slot = button:GetBagID(), button:GetID()
-        local link, bound = bagRecord(bag, slot)
-        render(button, button, bag, slot, link, bound, true)
+        local link, bound, _, source = bagRecord(bag, slot)
+        render(button, button, bag, slot, link, bound, true, source)
     end
 end
 
@@ -611,7 +624,10 @@ local function refresh()
         end
     end
     for _, state in pairs(buttons) do
-        if state.stock then state.link, state.bound = bagRecord(state.bag, state.slot) end
+        if state.stock then
+            local link, bound, _, source = bagRecord(state.bag, state.slot)
+            state.link, state.bound, state.boundSource = link, bound, source
+        end
         paint(state)
     end
     ns.Dungeons.refresh(scoringAPI, scoringLines, flbVerdict)
@@ -692,10 +708,27 @@ local function provider(spec, mode)
 end
 
 local function debugItem(link)
-    if scoringMode and scoringAPI and itemID(link) then
-        print(versionLabel() .. " " .. link)
+    if not itemID(link) then
+        print("Usage: /fup debug <item link>")
+        return
+    end
+    print(versionLabel() .. " " .. link)
+    local variant, found, unbound = itemKey(link), false, false
+    for _, state in pairs(buttons) do
+        if state.bag ~= nil and state.slot and itemKey(state.link) == variant then
+            found = true
+            unbound = unbound or state.bound == false
+            print(("TSM: bag %d slot %d bound=%s (%s)"):format(
+                state.bag, state.slot, tostring(state.bound), state.boundSource or "unknown"))
+        end
+    end
+    if not found then print("TSM: no matching painted bag or bank button; open it to check binding.") end
+    local expires = ns.TSMExpiration(link, function(line) print("TSM: " .. line) end)
+    if expires and not unbound then print("TSM: no watch on bag/bank buttons without a known unbound item.") end
+    if expires and ready and not db.enabled then print("TSM: no watch while ForeverUpgrades is disabled.") end
+
+    if scoringMode and scoringAPI then
         local carried = false
-        local variant = itemKey(link)
         for _, name in ipairs(bagNames) do
             local bag = Enum.BagIndex[name]
             if bag ~= nil then
@@ -722,10 +755,7 @@ local function debugItem(link)
         return
     end
     local item = describe(link)
-    if not scoringMode or not item then
-        print("Usage: /fup debug <item link> (scoring must be enabled and the item loaded)")
-        return
-    end
+    if not scoringMode or not item then return end
     local pool = ownedBySlot[item.slot] or {}
     local key, owned = itemKey(link)
     for _, candidate in ipairs(pool) do
@@ -734,7 +764,6 @@ local function debugItem(link)
             if not candidate.equipped then break end
         end
     end
-    print(versionLabel() .. " " .. link)
     local query = owned or setmetatable({ link = link }, { __index = item })
     for _, spec in ipairs(Scoring.specs) do
         local value = score(query, spec)
