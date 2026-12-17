@@ -101,3 +101,8 @@ function Rules.vendorValue(market, vendor)
     return type(market) == "number" and type(vendor) == "number"
         and vendor > 0 and market > 0 and market <= vendor * 1.10
 end
+
+function Rules.disenchantValue(destroy, market, vendor)
+    return type(destroy) == "number" and type(market) == "number" and type(vendor) == "number"
+        and market > 0 and vendor >= 0 and destroy > market and destroy > vendor
+end

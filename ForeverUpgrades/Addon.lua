@@ -328,19 +328,45 @@ local function scanBank()
     end
 end
 
-local function vendorValue(link, bound)
+local valueIcons = {
+    vendor = "Interface\\Icons\\INV_Misc_Coin_01",
+    disenchant = "Interface\\Icons\\INV_Enchant_Disenchant",
+}
+
+local function disenchantable(link)
+    local id = itemID(link)
+    if not id then return false end
+    local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
+    if loc == nil then
+        requestItem(id)
+        return false
+    end
+    if (class ~= 2 and class ~= 4) or loc == "" or loc == "INVTYPE_NON_EQUIP"
+        or loc == "INVTYPE_BODY" or loc == "INVTYPE_TABARD" then return false end
+    local quality = select(3, C_Item.GetItemInfo(link))
+    if quality == nil then requestItem(id) end
+    return quality and quality >= 2 and quality < 5
+end
+
+local function valueMarker(link, bound)
     local key = itemString(link)
-    if bound ~= false or not key then return false end
-    if priceCache[key] ~= nil then return priceCache[key] end
+    if not key then return end
     local api = TSM_API
-    if not api or not api.ToItemString or not api.GetCustomPriceValue then return false end
-    local ok, item = pcall(api.ToItemString, link)
-    if not ok or not item then return false end
-    local marketOK, market = pcall(api.GetCustomPriceValue, "DBMarket", item)
-    local vendorOK, vendor = pcall(api.GetCustomPriceValue, "VendorSell", item)
-    local result = marketOK and vendorOK and Rules.vendorValue(market, vendor)
-    priceCache[key] = result
-    return result
+    if not api or not api.ToItemString or not api.GetCustomPriceValue then return end
+    local prices = priceCache[key]
+    if not prices then
+        local ok, item = pcall(api.ToItemString, link)
+        if not ok or not item then return end
+        local function price(source)
+            local success, value = pcall(api.GetCustomPriceValue, source, item)
+            if success then return value end
+        end
+        prices = { market = price("DBMarket"), vendor = price("VendorSell") }
+        if disenchantable(link) then prices.destroy = price("Destroy") end
+        priceCache[key] = prices
+    end
+    if Rules.disenchantValue(prices.destroy, prices.market, prices.vendor) then return "disenchant", prices end
+    if bound == false and Rules.vendorValue(prices.market, prices.vendor) then return "vendor" end
 end
 
 local function anchor(icon, host, point, x, y)
@@ -389,19 +415,19 @@ end
 
 local function paint(state)
     local specs = ready and db.enabled and specsForState(state)
-    local trash = ready and db.enabled and vendorValue(state.link, state.bound)
+    local value = ready and db.enabled and valueMarker(state.link, state.bound)
     paintSpecs(state, specs)
-    if trash and not state.trash then
-        state.trash = state.host:CreateTexture(nil, "OVERLAY", nil, 7)
-        state.trash:SetPoint("TOPRIGHT", state.host, "TOPRIGHT", -1, -1)
-        state.trash:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
+    if value and not state.valueIcon then
+        state.valueIcon = state.host:CreateTexture(nil, "OVERLAY", nil, 7)
+        state.valueIcon:SetPoint("TOPRIGHT", state.host, "TOPRIGHT", -1, -1)
     end
-    if trash then
+    if value then
         local height = state.host:GetHeight()
         local size = specs and height > 0 and math.max(1, math.min(13, height - 12)) or 13
-        state.trash:SetSize(size, size)
+        state.valueIcon:SetTexture(valueIcons[value])
+        state.valueIcon:SetSize(size, size)
     end
-    if state.trash then state.trash:SetShown(not not trash) end
+    if state.valueIcon then state.valueIcon:SetShown(not not value) end
 end
 
 function ns.PaintAcquisition(button, link, bound, owner, icon)
@@ -602,7 +628,12 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
     local specs
     if state and itemKey(state.link) == key then
         specs = specsForState(state)
-        if vendorValue(link, state.bound) then
+        local value, prices = valueMarker(link, state.bound)
+        if value == "disenchant" then
+            local coin = _G.GetCoinTextureString or function(amount) return amount .. "c" end
+            tooltip:AddLine(("Disenchant value: %s · AH market: %s · Vendor: %s"):format(
+                coin(prices.destroy), coin(prices.market), coin(prices.vendor)), 1, 0.75, 0.35, true)
+        elseif value == "vendor" then
             tooltip:AddLine("Vendor value: TSM market is within 10% above vendor sell or lower.", 1, 0.75, 0.35, true)
         end
     elseif not state and marksByLink[key] then

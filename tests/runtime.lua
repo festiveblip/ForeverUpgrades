@@ -500,3 +500,56 @@ showRoll(1)
 assert(math.abs(dungeonGain() - 10.9) < 0.0001 and shown(rollIcons) == balance,
     "a ring upgrades only the weaker ring of the best owned pair")
 print("Mock runtime: Scholomance rings and loot compare with the best pair across worn gear, bags and cached bank")
+
+local deIcon, deItem, reagent = "INV_Enchant_Disenchant", 900005, 118
+local qualityInfo, classInfo = C_Item.GetItemInfo, C_Item.GetItemInfoInstant
+C_Item.GetItemInfo = function(link)
+    if link == "item:" .. deItem or link == "item:" .. reagent then return "Item", link, 2, 60, 1 end
+    return qualityInfo(link)
+end
+C_Item.GetItemInfoInstant = function(id)
+    if id == reagent then return id, "Consumable", "Potion", "", nil, 0, 1 end
+    return classInfo(id)
+end
+local market, vendor, destroy = 105, 100, 200
+TSM_API = {
+    ToItemString = function(link) return link end,
+    GetCustomPriceValue = function(source, item)
+        if item ~= "item:" .. deItem and item ~= "item:" .. reagent then return end
+        if source == "Destroy" then
+            assert(item ~= "item:" .. reagent, "don't ask TSM to destroy non-gear")
+            return destroy
+        elseif source == "DBMarket" then return market
+        elseif source == "VendorSell" then return vendor end
+    end,
+}
+local deButton, deIcons = button()
+local function checkValue(id, bound, expected)
+    bags[0][1] = id
+    event("BAG_UPDATE_DELAYED")
+    local info = C_Container.GetContainerItemInfo(0, 1)
+    info.isBound = bound
+    overlay(deButton, { bag = 0, slot = 1, info = info })
+    assert(shown(deIcons) == expected, shown(deIcons))
+end
+checkValue(deItem, false, deIcon)
+assert(deIcons[1].point == "TOPRIGHT", "DE uses the value corner, not the item level or spec strip")
+checkValue(deItem, true, deIcon)
+GameTooltip.GetOwner = function() return deButton end
+GameTooltip.GetItem = function() return "Item", "item:" .. deItem end
+tipUpdate(GameTooltip)
+assert(lines[#lines] == "Disenchant value: 200c · AH market: 105c · Vendor: 100c")
+rollLinks[1] = "item:" .. deItem
+showRoll(1)
+assert(shown(rollIcons) == deIcon, "acquisitions use the same DE value marker")
+market = 250
+checkValue(deItem, false, "")
+market, vendor = 105, 250
+checkValue(deItem, false, coin)
+market, vendor = nil, 100
+checkValue(deItem, false, "")
+market = 250
+checkValue(reagent, false, "")
+TSM_API = nil
+checkValue(deItem, false, "")
+print("Mock runtime: DE beats coin, works on soulbound gear and loot, and requires both prices and disenchantable gear")

@@ -38,6 +38,10 @@ assert(not marks.zero)
 assert(ns.Rules.vendorValue(110, 100) and ns.Rules.vendorValue(65, 100))
 assert(not ns.Rules.vendorValue(111, 100) and not ns.Rules.vendorValue(nil, 100))
 assert(not ns.Rules.vendorValue(0, 100) and not ns.Rules.vendorValue(1, 0))
+assert(ns.Rules.disenchantValue(110, 105, 100))
+assert(not ns.Rules.disenchantValue(105, 120, 100) and not ns.Rules.disenchantValue(105, 100, 120))
+assert(not ns.Rules.disenchantValue(105, 105, 100) and not ns.Rules.disenchantValue(105, 100, 105))
+assert(not ns.Rules.disenchantValue(105, nil, 100) and not ns.Rules.disenchantValue(105, 100, nil))
 
 local scoring = ns.Scoring
 assert(scoring.mode(59) == "lvl" and scoring.mode(60) == "pve" and scoring.mode(60, "pvp") == "pvp")
