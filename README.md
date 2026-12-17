@@ -1,6 +1,6 @@
 # ForeverUpgrades
 
-WoW: Forever item overlays for Balance, Feral Cat, and Feral Bear upgrades, plus optional TradeSkillMaster vendor-value markers. Supports EllesmereUI bags and bank, stock bags, loot rolls, and other item panels.
+WoW: Forever item overlays for Balance, Feral Cat, and Feral Bear upgrades, plus optional TradeSkillMaster vendor, Disenchant, and Auctioning Max Expires markers. Supports EllesmereUI bags and bank, stock bags, loot rolls, and other item panels.
 
 ## Install with WoWUp
 

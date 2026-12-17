@@ -77,7 +77,7 @@ local function button(height)
         icon.ClearAllPoints, icon.SetColorTexture = function() end, function() end
         icon.SetSize = function(object, size) object.size = size end
         icon.SetTexture = function(object, path) object.name = path:match("[^\\]+$") end
-        icon.SetPoint = function(object, point, _, _, x) object.point, object.x = point, x end
+        icon.SetPoint = function(object, point, _, _, x, y) object.point, object.x, object.y = point, x, y end
         icon.SetShown = function(object, show) object.shown = show end
         return icon
     end
@@ -108,7 +108,7 @@ ContainerFrameCombinedBags = {
 
 local files = {
     "Data/Gear.lua", "Data/GearSources.lua", "Data/Loot.lua", "Data/HelperGear.lua", "Rules.lua", "Scoring.lua",
-    "DungeonLoot.lua", "Dungeons.lua", "Addon.lua", "Surfaces.lua",
+    "DungeonLoot.lua", "Dungeons.lua", "TSM.lua", "Addon.lua", "Surfaces.lua",
 }
 _G.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "Spell Damage"
 _G.ITEM_MOD_SPELL_HEALING_DONE_SHORT = "Spell Healing"
@@ -571,3 +571,88 @@ checkValue(reagent, false, "")
 TSM_API = nil
 checkValue(deItem, false, "")
 print("Mock runtime: bound DE ignores AH, unbound DE requires AH, and spec badges suppress DE")
+
+local watch = "INV_Misc_PocketWatch_01"
+local expiredCount, groupPath = 6, "Clearance"
+local first = { postCap = "5", maxExpires = "3", relationships = {}, ignorePlayer = {}, ignoreFactionrealm = {} }
+local second = { postCap = "5", maxExpires = "4", relationships = {}, ignorePlayer = {}, ignoreFactionrealm = {} }
+local names = { "First", "Second" }
+local operations = { Auctioning = { First = first, Second = second } }
+_G.UnitName = function() return "Druid" end
+Enum.GameRule = { HardcoreRuleset = 1, RPRuleset = 2, PvPRuleset = 3 }
+_G.C_GameRules = { IsGameRuleActive = function(rule) return rule == Enum.GameRule.PvPRuleset end }
+local tsm = {
+    ["p@Default@userData@groups"] = { Clearance = { Auctioning = names } },
+    ["p@Default@userData@items"] = { ["i:" .. deItem] = groupPath },
+    ["p@Default@userData@operations"] = operations,
+}
+_G.TradeSkillMasterDB = tsm
+TSM_API = {
+    ToItemString = function(link)
+        local id = link:match("item:(%d+)")
+        return id and "i:" .. id
+    end,
+    GetGroupPathByItem = function(item) if item == "i:" .. deItem then return groupPath end end,
+    GetActiveProfile = function() return "Default" end,
+    GetCustomPriceValue = function(source)
+        if source == "NumExpires" then return expiredCount end
+        if source == "ItemLevel - 55" then return 5 end
+        if source == "DBMarket" then return 105 end
+        if source == "VendorSell" then return 100 end
+        if source == "Destroy" then return destroy end
+        local n = tonumber(source)
+        if n and n > 0 then return n end
+    end,
+}
+checkValue(deItem, false, deIcon .. "," .. watch)
+local watchIcon = deIcons[#deIcons]
+assert(watchIcon.point == "TOPRIGHT" and watchIcon.y < -deIcons[1].size)
+local expireBank, expireBankIcons = button(20)
+gains[deItem], destroy = { 0.05 }, 90
+bags[6][1], playerBank = deItem, true
+event("BANKFRAME_OPENED")
+overlay(expireBank, { bag = 6, slot = 1, info = C_Container.GetContainerItemInfo(6, 1) })
+assert(shown(expireBankIcons) == balance .. "," .. coin .. "," .. watch)
+assert(expireBankIcons[1].size + expireBankIcons[3].size + expireBankIcons[4].size + 3 <= 20)
+_G.TRADE_ENCHANT_SLOT = 7
+TradeFrame_UpdateTargetItem(1)
+assert(shown(tradeIcons):find(watch, 1, true), "incoming tradable items use the same expiration check")
+local expiryTip = {
+    GetOwner = function() return expireBank end,
+    GetItem = function() return "Item", "item:" .. deItem end,
+    AddLine = GameTooltip.AddLine,
+}
+ItemRefTooltip = expiryTip
+local before = #lines
+tipUpdate(expiryTip)
+assert(lines[before + 2] == "TSM: expired 6/4 times — won't be posted")
+ItemRefTooltip = GameTooltip
+
+gains[deItem] = nil
+expiredCount = 4
+checkValue(deItem, false, coin .. "," .. watch)
+expiredCount = 3
+checkValue(deItem, false, coin)
+second.maxExpires = "0"
+checkValue(deItem, false, coin)
+second.postCap = "0"
+checkValue(deItem, false, coin .. "," .. watch)
+second.postCap, second.ignoreFactionrealm[UnitFactionGroup("player") .. " - PvP"] = "5", true
+checkValue(deItem, false, coin .. "," .. watch)
+first.maxExpires = "0"
+checkValue(deItem, false, coin)
+first.relationships.maxExpires, second.maxExpires, expiredCount = "Second", "ItemLevel - 55", 6
+tsm["g@ @coreOptions@globalOperations"], tsm["g@ @userData@sharedOperations"] = true, operations
+tsm["p@Default@userData@operations"] = nil
+local n, m = ns.TSMExpiration("item:" .. deItem)
+assert(n == 6 and m == 5, "shared operations and linked custom thresholds")
+checkValue(deItem, true, "")
+overlay(expireBank, { bag = 6, slot = 1 })
+assert(shown(expireBankIcons) == "", "watch clears on a recycled empty button")
+names[1], names[2] = nil, nil
+checkValue(deItem, false, coin)
+names[1], groupPath = "First", nil
+checkValue(deItem, false, coin)
+TSM_API = nil
+checkValue(deItem, false, "")
+print("Mock runtime: TSM expirations honor enabled operations, sale counts, and bag/bank marker layout")

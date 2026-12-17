@@ -420,21 +420,36 @@ local function specsForState(state)
     return selected and itemKey(selected.link) == itemKey(state.link) and selected.specs
 end
 
+local function expirationMarker(state)
+    if state.bound == false and itemString(state.link) then return ns.TSMExpiration(state.link) end
+end
+
 local function paint(state)
     local specs = ready and db.enabled and specsForState(state)
     local value = ready and db.enabled and valueMarker(state, specs)
+    local expired = ready and db.enabled and expirationMarker(state)
     paintSpecs(state, specs)
     if value and not state.valueIcon then
         state.valueIcon = state.host:CreateTexture(nil, "OVERLAY", nil, 7)
         state.valueIcon:SetPoint("TOPRIGHT", state.host, "TOPRIGHT", -1, -1)
     end
+    local height = state.host:GetHeight()
+    local room = height > 0 and height - (specs and 12 or 2) or 27
+    local size = math.max(1, math.min(13, value and expired and math.floor((room - 1) / 2) or room))
     if value then
-        local height = state.host:GetHeight()
-        local size = specs and height > 0 and math.max(1, math.min(13, height - 12)) or 13
         state.valueIcon:SetTexture(valueIcons[value])
         state.valueIcon:SetSize(size, size)
     end
     if state.valueIcon then state.valueIcon:SetShown(not not value) end
+    if expired then
+        if not state.expireIcon then
+            state.expireIcon = state.host:CreateTexture(nil, "OVERLAY", nil, 7)
+            state.expireIcon:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_01")
+        end
+        anchor(state.expireIcon, state.host, "TOPRIGHT", -1, value and -2 - size or -1)
+        state.expireIcon:SetSize(size, size)
+    end
+    if state.expireIcon then state.expireIcon:SetShown(not not expired) end
 end
 
 function ns.PaintAcquisition(button, link, bound, owner, icon)
@@ -645,6 +660,10 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
             tooltip:AddLine(line, 1, 0.75, 0.35, true)
         elseif value == "vendor" then
             tooltip:AddLine("Vendor value: TSM market is within 10% above vendor sell or lower.", 1, 0.75, 0.35, true)
+        end
+        local count, limit = expirationMarker(state)
+        if count then
+            tooltip:AddLine(("TSM: expired %d/%d times — won't be posted"):format(count, limit), 1, 0.75, 0.35, true)
         end
     elseif not state and marksByLink[key] then
         specs = {}
