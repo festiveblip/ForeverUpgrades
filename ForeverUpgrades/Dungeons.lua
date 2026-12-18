@@ -5,7 +5,7 @@ ns.Dungeons = Dungeons
 
 local window, instances, selected, dropdown, scroll, content, status
 local api, lines, verdict, sourceProvider
-local rows, pending, failed = {}, {}, {}
+local rows, requested = {}, {}
 local width, rowHeight = 592, 28
 
 local function label(parent, template, text)
@@ -24,9 +24,9 @@ local function resolve(id)
     local name, link, _, _, _, _, _, _, equipLoc, icon = C_Item.GetItemInfo(id)
     if name and equipLoc == "" then return end
     if name and link then return { name = name, link = link, icon = icon } end
-    if failed[id] then return end
-    if not pending[id] then
-        pending[id] = true
+    if requested[id] == false then return end
+    if requested[id] == nil then
+        requested[id] = true
         C_Item.RequestLoadItemDataByID(id)
     end
     return nil, true
@@ -147,13 +147,9 @@ local function selectInstance(instance)
     render(true)
 end
 
-local function itemResult(_, event, id, success)
-    if pending[id] then
-        pending[id] = nil
-        failed[id] = not success or nil
-    elseif event == "ITEM_DATA_LOAD_RESULT" then
-        return
-    end
+local function itemResult(_, _, id)
+    if not requested[id] then return end
+    requested[id] = false
     if not window:IsShown() or window.refreshQueued then return end
     window.refreshQueued = true
     C_Timer.After(0.15, function()

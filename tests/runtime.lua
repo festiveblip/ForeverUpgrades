@@ -892,3 +892,54 @@ flyoutVisible = false
 flyoutScripts.OnHide()
 assert(shown(flyoutIcons) == "", "closing the flyout clears recycled states")
 print("Mock runtime: equipped ring membership by scope and flyout bag, bank, worn and special locations passed")
+
+local hat, unresolved = 21525, 902001
+local beforeInstant, beforeInventory = C_Item.GetItemInfoInstant, GetInventoryItemLink
+C_Item.GetItemInfoInstant = function(id)
+    if id == hat then return id, "Armor", "Cosmetic", "INVTYPE_HEAD", nil, 4, 5 end
+    return beforeInstant(id)
+end
+GetInventoryItemLink = function(unit, slot)
+    if slot == 1 and worn[1] == unresolved then return end
+    return beforeInventory(unit, slot)
+end
+local requests, completions, refreshes, hatGains = {}, {}, 0, 0
+C_Item.RequestLoadItemDataByID = function(id)
+    requests[id] = (requests[id] or 0) + 1
+    completions[#completions + 1] = id
+end
+api.GetSpecLines = function()
+    refreshes = refreshes + 1
+    return priorSpecLines()
+end
+local beforeGain = api.GetGain
+api.GetGain = function(link, ...)
+    if link == "item:21525" then
+        hatGains = hatGains + 1
+        return nil, true
+    end
+    return beforeGain(link, ...)
+end
+local function idle()
+    for _ = 1, 20 do
+        local batch = completions
+        completions = {}
+        for _, id in ipairs(batch) do scripts.OnEvent(nil, "ITEM_DATA_LOAD_RESULT", id, true) end
+        flushRefresh()
+    end
+end
+worn[1] = hat
+scripts.OnEvent(nil, "PLAYER_EQUIPMENT_CHANGED", 1)
+scripts.OnEvent(nil, "BAG_UPDATE_DELAYED")
+changed()
+idle()
+print(("Cosmetic counters: %d load requests, %d FLB calls, %d refreshes"):format(requests[hat] or 0, hatGains, refreshes))
+assert(not requests[hat] and hatGains == 0 and refreshes == 1, "cosmetic must not cause a refresh loop")
+worn[1] = unresolved
+event("PLAYER_EQUIPMENT_CHANGED", 1)
+idle()
+assert(requests[unresolved] == 1 and refreshes == 3, "unresolved equipment has one request and one completion refresh")
+event("ITEM_DATA_LOAD_RESULT", unresolved, true)
+event("ITEM_DATA_LOAD_RESULT", 902002, true)
+assert(refreshes == 3, "duplicate and unrelated item loads do not refresh")
+print("Mock runtime: cosmetic and unresolved item load feedback settles during idle frames")

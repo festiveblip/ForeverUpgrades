@@ -2,7 +2,8 @@ local addonName, ns = ...
 local Rules, Scoring = ns.Rules, ns.Scoring
 local frame = CreateFrame("Frame")
 local db, bankOpen, queued, ready, ellesmere
-local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
+local marks, marksByLink, itemMeta, priceCache, itemRequests = {}, {}, {}, {}, {}
+local cosmetics = {}
 local ownedBySlot, prospects, scoringMode = {}, {}
 local scoringAPI, scoringLines
 local weaponVerdict, ownedVerdict, equippedVerdict
@@ -107,15 +108,24 @@ local function tooltipSpellDamage(link)
 end
 
 local function requestItem(id)
-    if not pending[id] then
-        pending[id] = true
+    if id and itemRequests[id] == nil then
+        itemRequests[id] = true
         C_Item.RequestLoadItemDataByID(id)
     end
 end
 
+local function isCosmetic(id)
+    if not id then return false end
+    if cosmetics[id] == nil then
+        local _, _, _, _, _, class, subclass = C_Item.GetItemInfoInstant(id)
+        if class ~= nil then cosmetics[id] = class == 4 and subclass == 5 end
+    end
+    return cosmetics[id]
+end
+
 local function describe(link)
     local id = itemID(link)
-    if not id then return end
+    if not id or isCosmetic(id) then return end
     local cached = itemMeta[link]
     if cached ~= nil then return cached or nil end
     itemMeta[link] = false
@@ -174,6 +184,7 @@ local function describe(link)
 end
 
 local function include(items, link, key, equipped, knownSlot, knownID)
+    if isCosmetic(itemID(link) or knownID) then return end
     local meta = describe(link)
     if not meta then
         local id = itemID(link) or knownID
@@ -241,6 +252,7 @@ local function flbItem(link, slot, knownID)
 end
 
 local function flbVerdict(link, spec, carried)
+    if isCosmetic(itemID(link)) then return false end
     local hand = weaponVerdict and weaponHand(link)
     if hand then return weaponVerdict(spec, link, hand, carried) end
     if not carried then
@@ -349,7 +361,7 @@ local valueIcons = {
 
 local function disenchantable(link)
     local id = itemID(link)
-    if not id then return false end
+    if not id or isCosmetic(id) then return false end
     local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
     if loc == nil then
         requestItem(id)
@@ -643,6 +655,7 @@ end
 local function refresh()
     if not ready then return end
     itemMeta, priceCache, marks, marksByLink = {}, {}, {}, {}
+    cosmetics = {}
     ownedBySlot, prospects, scoringMode = {}, {}, nil
     scoringLines = Scoring.tooltipLines(scoringAPI)
     if bankOpen then scanBank() end
@@ -655,6 +668,7 @@ local function refresh()
     local flbScores = druid and scoringAPI and type(scoringAPI.ScoreItem) == "function"
     local weapons, flbGear, carried, worn = {}, {}, {}, {}
     local function collectFLB(link, group, id, key, equipped, bank)
+        if isCosmetic(itemID(link) or id) then return end
         if flbScores then collectWeapons(weapons, link) end
         local item = flbItem(link, group, id)
         if item then
@@ -680,14 +694,16 @@ local function refresh()
                 local id
                 if not itemID(link) then id = _G.GetInventoryItemID("player", slot) end
                 if not readable(id) then id = nil end
-                local key = "worn:" .. slot
-                if flbScores then
-                    worn[key] = { link = link, item = collectFLB(link, group, id, key, true) }
-                elseif scoringAPI then
-                    worn[key] = { link = link, item = flbItem(link, group, id) }
-                else
-                    if id then requestItem(id) end
-                    include(items, link, key, true, group, id)
+                if not isCosmetic(itemID(link) or id) then
+                    local key = "worn:" .. slot
+                    if flbScores then
+                        worn[key] = { link = link, item = collectFLB(link, group, id, key, true) }
+                    elseif scoringAPI then
+                        worn[key] = { link = link, item = flbItem(link, group, id) }
+                    else
+                        if id then requestItem(id) end
+                        include(items, link, key, true, group, id)
+                    end
                 end
             end
         end
@@ -707,7 +723,11 @@ local function refresh()
             weaponVerdict = Scoring.weaponSetup(scoringAPI, scoringLines, weapons, itemID, requestItem)
             ownedVerdict = Scoring.ownedUpgrades(scoringAPI, scoringLines, flbGear, requestItem)
         end
-        for key, link in pairs(carried) do markOwned(key, link, flbSpecs(link, true)) end
+        local carriedSpecs = {}
+        for key, link in pairs(carried) do
+            if carriedSpecs[link] == nil then carriedSpecs[link] = flbSpecs(link, true) or false end
+            markOwned(key, link, carriedSpecs[link] or nil)
+        end
         if scoringAPI and db.enabled then
             equippedVerdict = function(key, spec)
                 local entry = worn[key]
@@ -753,7 +773,7 @@ end
 local function schedule()
     if queued or not ready then return end
     queued = true
-    C_Timer.After(0.15, function()
+    C_Timer.After(0.2, function()
         queued = false
         installSurfaces(schedule)
         refresh()
@@ -844,7 +864,7 @@ local function debugItem(link)
     if expires and not unbound then print("TSM: no watch on bag/bank buttons without a known unbound item.") end
     if expires and ready and not db.enabled then print("TSM: no watch while ForeverUpgrades is disabled.") end
 
-    if scoringMode and scoringAPI then
+    if scoringMode and scoringAPI and not isCosmetic(itemID(link)) then
         local carried, equipped = false, nil
         for _, name in ipairs(bagNames) do
             local bag = Enum.BagIndex[name]
@@ -971,8 +991,8 @@ frame:SetScript("OnEvent", function(_, event, arg, success)
     elseif event == "BANKFRAME_CLOSED" then
         bankOpen = false
     elseif event == "ITEM_DATA_LOAD_RESULT" then
-        if not arg or not (scoringAPI or pending[arg]) then return end
-        pending[arg] = nil
+        if not arg or not itemRequests[arg] then return end
+        itemRequests[arg] = false
         if not success then return end
     end
     schedule()
