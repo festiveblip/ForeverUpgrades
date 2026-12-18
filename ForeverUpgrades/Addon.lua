@@ -5,12 +5,12 @@ local db, bankOpen, queued, ready, ellesmere
 local marks, marksByLink, itemMeta, priceCache, pending = {}, {}, {}, {}, {}
 local ownedBySlot, prospects, scoringMode = {}, {}
 local scoringAPI, scoringLines
-local weaponVerdict, ownedVerdict
+local weaponVerdict, ownedVerdict, equippedVerdict
 local buttons = setmetatable({}, { __mode = "k" })
 local tooltipOwners = setmetatable({}, { __mode = "kv" })
 local stock = setmetatable({}, { __mode = "k" })
 local markedTips = setmetatable({}, { __mode = "k" })
-local paperDoll, ellesmereItemLevelHook
+local paperDoll, ellesmereItemLevelHook, flyoutHook
 local specIcons = Scoring.icons
 
 local groups = {
@@ -240,10 +240,10 @@ local function flbItem(link, slot, knownID)
     }
 end
 
-local function flbVerdict(link, spec, carried, equipped)
+local function flbVerdict(link, spec, carried)
     local hand = weaponVerdict and weaponHand(link)
-    if hand then return weaponVerdict(spec, link, hand, carried or equipped) end
-    if not carried and not equipped then
+    if hand then return weaponVerdict(spec, link, hand, carried) end
+    if not carried then
         if ownedVerdict then
             local item, loading = flbItem(link)
             if item then return ownedVerdict(spec, item) end
@@ -251,17 +251,17 @@ local function flbVerdict(link, spec, carried, equipped)
         end
         return false
     end
-    local badge, gain, loading = Scoring.flbVerdict(scoringAPI, scoringLines[spec], link, carried, equipped)
+    local badge, gain, loading = Scoring.flbVerdict(scoringAPI, scoringLines[spec], link, carried)
     local id = loading and itemID(link)
     if id then requestItem(id) end
     return badge, gain, loading
 end
 
-local function flbSpecs(link, carried, equipped)
+local function flbSpecs(link, carried)
     if not itemID(link) then return end
     local specs = {}
     for _, spec in ipairs(Scoring.specs) do
-        if flbVerdict(link, spec, carried, equipped) then specs[#specs + 1] = spec end
+        if flbVerdict(link, spec, carried) then specs[#specs + 1] = spec end
     end
     if #specs > 0 then return specs end
 end
@@ -527,6 +527,54 @@ local function stockPaint(container)
     end
 end
 
+local function flyoutItem(location)
+    if not readable(location) or type(location) ~= "number" or location < 0
+        or location >= (_G.EQUIPMENTFLYOUT_FIRST_SPECIAL_LOCATION or math.huge) then return end
+    local unpackLocation = _G.EquipmentManager_UnpackLocation
+    local player, bank, bags, slot, bag
+    if _G.EquipmentManager_GetLocationData then
+        local data = _G.EquipmentManager_GetLocationData(location)
+        player, bank, bags, slot, bag = data.isPlayer, data.isBank, data.isBags, data.slot, data.bag
+    elseif unpackLocation then
+        local voidStorage
+        player, bank, bags, voidStorage, slot, bag = unpackLocation(location)
+        if voidStorage then return end
+    else
+        return
+    end
+    if type(slot) ~= "number" or slot < 1 then return end
+    if bags and type(bag) == "number" then
+        local link, bound = bagRecord(bag, slot)
+        return link, bound, slotKey(bag, slot)
+    elseif player and not bank and not bags then
+        return GetInventoryItemLink("player", slot), true, "worn:" .. slot
+    end
+end
+
+local function paintFlyout()
+    local flyout = _G.EquipmentFlyoutFrame
+    if not flyout then return end
+    local personal = false
+    if flyout:IsShown() and flyout.button then
+        for _, name in ipairs(equippedSlots) do
+            if flyout.button == _G["Character" .. name .. "Slot"] then personal = true; break end
+        end
+    end
+    for _, button in ipairs(flyout.buttons or {}) do
+        local link, bound, key
+        if personal and button:IsShown() then link, bound, key = flyoutItem(button.location) end
+        local state = buttons[button]
+        if (state and state.flyout) or (not state and itemString(link)) then
+            if not state then
+                state = { host = button, flyout = true }
+                buttons[button] = state
+            end
+            state.link, state.bound, state.key = link, bound, key
+            paint(state)
+        end
+    end
+end
+
 local function installSurfaces(schedule)
     ns.HookAcquisitionSurfaces()
     if not ellesmere and EUI_Bags and EUI_Bags.RegisterItemOverlayIcon then
@@ -553,6 +601,13 @@ local function installSurfaces(schedule)
     if not ellesmereItemLevelHook and eui and type(eui._refreshItemLevelVisibility) == "function" then
         ellesmereItemLevelHook = true
         hooksecurefunc(eui, "_refreshItemLevelVisibility", schedule)
+    end
+    local flyout = _G.EquipmentFlyoutFrame
+    if flyout and not flyoutHook and _G.EquipmentFlyout_UpdateItems then
+        flyoutHook = true
+        hooksecurefunc("EquipmentFlyout_UpdateItems", paintFlyout)
+        flyout:HookScript("OnShow", paintFlyout)
+        flyout:HookScript("OnHide", paintFlyout)
     end
 end
 
@@ -591,29 +646,31 @@ local function refresh()
     ownedBySlot, prospects, scoringMode = {}, {}, nil
     scoringLines = Scoring.tooltipLines(scoringAPI)
     if bankOpen then scanBank() end
-    weaponVerdict, ownedVerdict = nil, nil
+    weaponVerdict, ownedVerdict, equippedVerdict = nil, nil, nil
     local function collectWeapons(weapons, link)
         local hand = weaponHand(link)
         if hand then weapons[#weapons + 1] = { link = link, hand = hand } end
     end
     local druid = select(2, UnitClass("player")) == "DRUID"
     local flbScores = druid and scoringAPI and type(scoringAPI.ScoreItem) == "function"
-    local weapons, flbGear, carried = {}, {}, {}
-    local function collectFLB(link, group, id)
-        collectWeapons(weapons, link)
+    local weapons, flbGear, carried, worn = {}, {}, {}, {}
+    local function collectFLB(link, group, id, key, equipped, bank)
+        if flbScores then collectWeapons(weapons, link) end
         local item = flbItem(link, group, id)
         if item then
+            item.key, item.equipped, item.bank = key, equipped, bank
             local pool = flbGear[item.slot] or {}
             flbGear[item.slot] = pool
             pool[#pool + 1] = item
         end
+        return item
     end
     if druid and (db.enabled or flbScores) then
         local items = {}
-        local function owned(bag, slot, link, _, id)
+        local function owned(bag, slot, link, _, id, bank)
             local key = slotKey(bag, slot)
             if scoringAPI then
-                if flbScores then collectFLB(link, nil, id) end
+                if flbScores then collectFLB(link, nil, id, key, false, bank) end
                 if db.enabled then carried[key] = link end
             else include(items, link, key, false) end
         end
@@ -623,33 +680,51 @@ local function refresh()
                 local id
                 if not itemID(link) then id = _G.GetInventoryItemID("player", slot) end
                 if not readable(id) then id = nil end
+                local key = "worn:" .. slot
                 if flbScores then
-                    collectFLB(link, group, id)
-                elseif not scoringAPI then
+                    worn[key] = { link = link, item = collectFLB(link, group, id, key, true) }
+                elseif scoringAPI then
+                    worn[key] = { link = link, item = flbItem(link, group, id) }
+                else
                     if id then requestItem(id) end
-                    include(items, link, "worn:" .. slot, true, group, id)
+                    include(items, link, key, true, group, id)
                 end
-                if scoringAPI and db.enabled then carried["worn:" .. slot] = link end
             end
         end
         for _, name in ipairs(bagNames) do
             local bag = Enum.BagIndex[name]
             if bag ~= nil then
                 for slot = 1, C_Container.GetContainerNumSlots(bag) do
-                    owned(bag, slot, bagRecord(bag, slot))
+                    local link, bound, id = bagRecord(bag, slot)
+                    owned(bag, slot, link, bound, id)
                 end
             end
         end
         for bag, tab in pairs(db.bank) do
-            for slot, link in pairs(tab) do owned(bag, slot, link) end
+            for slot, link in pairs(tab) do owned(bag, slot, link, nil, nil, true) end
         end
         if flbScores then
             weaponVerdict = Scoring.weaponSetup(scoringAPI, scoringLines, weapons, itemID, requestItem)
             ownedVerdict = Scoring.ownedUpgrades(scoringAPI, scoringLines, flbGear, requestItem)
         end
-        for key, link in pairs(carried) do
-            local equipped = key:sub(1, 5) == "worn:"
-            markOwned(key, link, flbSpecs(link, not equipped, equipped), equipped)
+        for key, link in pairs(carried) do markOwned(key, link, flbSpecs(link, true)) end
+        if scoringAPI and db.enabled then
+            equippedVerdict = function(key, spec)
+                local entry = worn[key]
+                if not entry or not entry.link then return false end
+                local item = entry.item
+                local badge, gain, loading = Scoring.flbEquipped(scoringAPI, scoringLines[spec], entry.link,
+                    key, item, item and flbGear[item.slot], requestItem)
+                if loading then requestItem(itemID(entry.link)) end
+                return badge, gain
+            end
+            for key, entry in pairs(worn) do
+                local specs = {}
+                for _, spec in ipairs(Scoring.specs) do
+                    if equippedVerdict(key, spec) then specs[#specs + 1] = spec end
+                end
+                if #specs > 0 then markOwned(key, entry.link, specs, true) end
+            end
         end
         table.sort(items, function(a, b) return a.key < b.key end)
         if db.enabled then
@@ -668,9 +743,10 @@ local function refresh()
             local link, bound, _, source = bagRecord(state.bag, state.slot)
             state.link, state.bound, state.boundSource = link, bound, source
         end
-        if not state.equipped then paint(state) end
+        if not state.equipped and not state.flyout then paint(state) end
     end
     paintEquipment()
+    paintFlyout()
     ns.Dungeons.refresh(scoringAPI, scoringLines, flbVerdict)
 end
 
@@ -769,7 +845,7 @@ local function debugItem(link)
     if expires and ready and not db.enabled then print("TSM: no watch while ForeverUpgrades is disabled.") end
 
     if scoringMode and scoringAPI then
-        local carried, equipped = false, false
+        local carried, equipped = false, nil
         for _, name in ipairs(bagNames) do
             local bag = Enum.BagIndex[name]
             if bag ~= nil then
@@ -785,12 +861,20 @@ local function debugItem(link)
         end
         if not carried then
             for slot in ipairs(equippedGroups) do
-                if itemKey(GetInventoryItemLink("player", slot)) == variant then equipped = true end
+                if itemKey(GetInventoryItemLink("player", slot)) == variant then
+                    equipped = "worn:" .. slot
+                    break
+                end
             end
         end
         for _, spec in ipairs(Scoring.specs) do
             local line = scoringLines[spec]
-            local badge, gain = flbVerdict(link, spec, carried, equipped)
+            local badge, gain
+            if equipped and equippedVerdict then
+                badge, gain = equippedVerdict(equipped, spec)
+            else
+                badge, gain = flbVerdict(link, spec, carried)
+            end
             local value = line and scoringAPI.ScoreItem and scoringAPI.ScoreItem(link, false, line.index)
             local source = not carried and not equipped and line and ("FLB line %d (best owned)"):format(line.index)
                 or provider(spec, scoringMode)

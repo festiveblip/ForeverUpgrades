@@ -766,6 +766,12 @@ _G.PaperDollFrame = {
 }
 _G.EllesmereUIDB = { charSheetItemLevelPos = "iconbottom" }
 _G.EllesmereUI = { _refreshItemLevelVisibility = function() end }
+local priorSpecLines = api.GetSpecLines
+api.GetSpecLines = function()
+    local configured = priorSpecLines()
+    configured[1].compare = "bags"
+    return configured
+end
 worn[1], prospectiveGain[900001] = 900001, { 0, -1, 0 }
 TSM_API = {
     ToItemString = function(link) return link end,
@@ -822,3 +828,67 @@ worn[1] = nil
 event("PLAYER_EQUIPMENT_CHANGED", 1)
 assert(shown(headIcons) == "" and #inspectIcons == 0)
 print("Mock runtime: personal equipment badges refresh, avoid item levels, and follow bound TSM rules")
+
+local finger0, finger0Icons = surface()
+local finger1, finger1Icons = surface()
+_G.CharacterFinger0Slot, _G.CharacterFinger1Slot = finger0, finger1
+local weakRing, strongRing, bagRing, bankRing = 901011, 901012, 901013, 901014
+api.GetSpecLines = priorSpecLines
+local armorInfo = C_Item.GetItemInfoInstant
+C_Item.GetItemInfoInstant = function(id)
+    if id >= weakRing and id <= bankRing then return id, "Armor", "Misc", "INVTYPE_FINGER", nil, 4, 0 end
+    return armorInfo(id)
+end
+worn[11], worn[12], bags[0][1], bags[6][1] = weakRing, strongRing, bagRing, bankRing
+for id = weakRing, bankRing do
+    scores[id] = { id - weakRing + 1, id - weakRing + 1, id - weakRing + 1 }
+    prospectiveGain[id], gains[id] = { 0, 0, 0 }, { -1, 0, 0 }
+end
+prospectiveGain[strongRing][2] = -2 -- FLB judges a link as a second copy, not the worn copy.
+event("BANKFRAME_OPENED")
+assert(shown(finger0Icons) == "", "zero new-copy gain is not membership in the best pair")
+assert(shown(finger1Icons) == "Ability_Druid_CatForm", "second-best stays marked in bags scope only")
+bags[0][1] = nil
+event("BAG_UPDATE_DELAYED")
+assert(shown(finger0Icons) == "Ability_Druid_CatForm", "worn comparison is not a best-owned verdict")
+bags[0][1] = bagRing
+
+local flyoutButton, flyoutIcons = surface()
+local flyoutVisible, flyoutScripts = false, {}
+_G.EQUIPMENTFLYOUT_FIRST_SPECIAL_LOCATION = 100
+_G.EquipmentManager_GetLocationData = function(location)
+    if location == 11 then return { isPlayer = true, slot = 12 } end
+    return { isBank = location == 6, isBags = true, bag = location, slot = 1 }
+end
+_G.EquipmentFlyoutFrame = {
+    button = finger0, buttons = { flyoutButton },
+    HookScript = function(_, script, callback) flyoutScripts[script] = callback end,
+    IsShown = function() return flyoutVisible end,
+}
+_G.EquipmentFlyout_UpdateItems = function() end
+TSM_API.GetCustomPriceValue = function(source)
+    if source == "VendorSell" or source == "DBMarket" then return 100 end
+end
+event("ADDON_LOADED", "Blizzard_FrameXML")
+flyoutVisible, flyoutButton.location = true, 0
+flyoutScripts.OnShow()
+assert(shown(flyoutIcons) == "Ability_Druid_CatForm,Ability_Racial_BearForm," .. coin)
+flyoutButton.location = 6
+EquipmentFlyout_UpdateItems()
+assert(shown(flyoutIcons) == "Ability_Druid_CatForm,Ability_Racial_BearForm," .. coin, "bank location")
+flyoutButton.location = 11
+EquipmentFlyout_UpdateItems()
+assert(shown(flyoutIcons) == "Ability_Druid_CatForm", "worn alternative uses the worn verdict and is bound")
+flyoutButton.location = 100
+EquipmentFlyout_UpdateItems()
+assert(shown(flyoutIcons) == "", "reused special action clears previous badges")
+EquipmentFlyoutFrame.button, flyoutButton.location = inspectHead, 0
+EquipmentFlyout_UpdateItems()
+assert(shown(flyoutIcons) == "", "other flyout sources are untouched")
+EquipmentFlyoutFrame.button = finger0
+EquipmentFlyout_UpdateItems()
+assert(shown(flyoutIcons):find(coin, 1, true))
+flyoutVisible = false
+flyoutScripts.OnHide()
+assert(shown(flyoutIcons) == "", "closing the flyout clears recycled states")
+print("Mock runtime: equipped ring membership by scope and flyout bag, bank, worn and special locations passed")

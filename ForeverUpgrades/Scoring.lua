@@ -21,12 +21,38 @@ function Scoring.tooltipLines(api)
     return lines
 end
 
-function Scoring.flbVerdict(api, line, link, carried, equipped)
+local function ownedScope(line)
+    return line.compare == "bags" or line.compare == "bank"
+end
+
+function Scoring.flbVerdict(api, line, link, carried)
     if not line then return false end
     local gain, loading = api.GetGain(link, line.index, { carried = carried })
     if loading or gain == nil then return false, gain, loading end
-    local ownedScope = line.compare == "bags" or line.compare == "bank"
-    return gain >= api.UPGRADE_GAIN or gain == 0 and (equipped or carried and ownedScope), gain
+    return gain >= api.UPGRADE_GAIN or gain == 0 and carried and ownedScope(line), gain
+end
+
+function Scoring.flbEquipped(api, line, link, key, item, pool, request)
+    if not line or not ownedScope(line) then return false end
+    local gain, loading = api.GetGain(link, line.index, { carried = false })
+    if loading or gain == nil then return false, gain, loading end
+    if not item or (item.slot ~= "finger" and item.slot ~= "trinket") then return gain == 0, gain end
+    if not api.ScoreItem then return false, gain end
+    local candidates = {}
+    for _, entry in ipairs(pool or {}) do
+        if not entry.bank or line.compare == "bank" then candidates[#candidates + 1] = entry end
+    end
+    -- GetGain cannot identify an equipped copy: a ring link can mean a second copy.
+    local first, second = ns.Rules.best(candidates, line.index, function(entry, index)
+        if not entry.link then return end
+        local eligible, pending = api.GetGain(entry.link, index, { carried = false })
+        if pending then request(entry.id); return end
+        if eligible == nil then return -1 end
+        local score, waiting = api.ScoreItem(entry.link, false, index)
+        if waiting then request(entry.id); return end
+        return score or 0
+    end)
+    return first and first.key == key or second and second.key == key or false, gain
 end
 
 function Scoring.ownedUpgrades(api, lines, owned, request)
