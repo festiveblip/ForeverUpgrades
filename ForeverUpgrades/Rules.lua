@@ -68,7 +68,7 @@ function Rules.prospectiveGain(item, value, pool, scores, baseline)
     return total - baseline
 end
 
-function Rules.select(items, specs, score)
+function Rules.select(items, specs, score, includeEquipped)
     local marks, buckets = {}, {}
     for _, item in ipairs(items) do
         local pool = buckets[item.slot]
@@ -79,7 +79,7 @@ function Rules.select(items, specs, score)
         pool[#pool + 1] = item
     end
     local function mark(item, spec)
-        if not item or item.equipped then return end
+        if not item or (item.equipped and not includeEquipped) then return end
         local specsForItem = marks[item.key]
         if not specsForItem then
             specsForItem = {}

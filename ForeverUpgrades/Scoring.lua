@@ -21,12 +21,12 @@ function Scoring.tooltipLines(api)
     return lines
 end
 
-function Scoring.flbVerdict(api, line, link, carried)
+function Scoring.flbVerdict(api, line, link, carried, equipped)
     if not line then return false end
     local gain, loading = api.GetGain(link, line.index, { carried = carried })
     if loading or gain == nil then return false, gain, loading end
     local ownedScope = line.compare == "bags" or line.compare == "bank"
-    return gain >= api.UPGRADE_GAIN or gain == 0 and carried and ownedScope, gain
+    return gain >= api.UPGRADE_GAIN or gain == 0 and (equipped or carried and ownedScope), gain
 end
 
 function Scoring.ownedUpgrades(api, lines, owned, request)

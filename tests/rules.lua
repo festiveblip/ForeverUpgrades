@@ -9,8 +9,8 @@ local function gear(key, slot, value, extra)
     return item
 end
 
-local function selectGear(items)
-    return ns.Rules.select(items, { "Balance" }, function(item) return item.value end)
+local function selectGear(items, includeEquipped)
+    return ns.Rules.select(items, { "Balance" }, function(item) return item.value end, includeEquipped)
 end
 
 local marks = selectGear({
@@ -24,6 +24,11 @@ local marks = selectGear({
     gear("off", "hands", 17, { hand = "off" }),
 })
 assert(not marks.equipped and not marks.tie)
+local equippedMarks = selectGear({
+    gear("equipped", "head", 20, { equipped = true }), gear("tie", "head", 20),
+    gear("wornRing", "finger", 16, { equipped = true }), gear("bagRing", "finger", 22),
+}, true)
+assert(equippedMarks.equipped and not equippedMarks.tie and equippedMarks.wornRing and equippedMarks.bagRing)
 assert(marks.bank and marks.distinct and not marks.duplicate)
 assert(marks.limited and marks.other and not marks.sameLimit)
 assert(marks.main and marks.off and not marks.two)

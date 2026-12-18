@@ -752,3 +752,73 @@ overlay(fishButton, fishData)
 assert(shown(fishIcons) == "", "no watch without Base Group Auctioning operations")
 assert(fishDebug():find("Result: no watch (no Auctioning operation)", 1, true))
 print("Mock runtime: ungrouped Raw Redgill uses Base Group Auctioning operations only after a successful group lookup")
+
+local head, headIcons = surface()
+local inspectHead, inspectIcons = surface()
+local openSheet, paperDollShown, sheetHooks = nil, false, 0
+_G.CharacterHeadSlot, _G.InspectHeadSlot = head, inspectHead
+_G.PaperDollFrame = {
+    HookScript = function(_, script, callback)
+        assert(script == "OnShow")
+        sheetHooks, openSheet = sheetHooks + 1, callback
+    end,
+    IsVisible = function() return paperDollShown end,
+}
+_G.EllesmereUIDB = { charSheetItemLevelPos = "iconbottom" }
+_G.EllesmereUI = { _refreshItemLevelVisibility = function() end }
+worn[1], prospectiveGain[900001] = 900001, { 0, -1, 0 }
+TSM_API = {
+    ToItemString = function(link) return link end,
+    GetCustomPriceValue = function(source)
+        if source == "VendorSell" or source == "DBMarket" then return 100 end
+        if source == "Destroy" then return 200 end
+        error("equipped items must not check expiration")
+    end,
+    GetGroupPathByItem = function() error("equipped items must not check expiration") end,
+}
+local itemInfo = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(link, ...)
+    if link == "item:900001" then return "Hat", link, 2 end
+    return itemInfo(link, ...)
+end
+event("ADDON_LOADED", "Blizzard_UIPanels_Game")
+assert(sheetHooks == 1 and #headIcons == 0 and #inspectIcons == 0)
+paperDollShown = true
+openSheet()
+local function flushRefresh()
+    local batch = timers
+    timers = {}
+    for _, callback in ipairs(batch) do callback() end
+end
+flushRefresh()
+assert(shown(headIcons) == "Spell_Nature_StarFall,Ability_Racial_BearForm" and headIcons[1].point == "TOP")
+assert(#inspectIcons == 0 and sheetHooks == 1, "only your paper doll is decorated")
+_G.EllesmereUIDB.charSheetItemLevelPos = "icontop"
+_G.EllesmereUI._refreshItemLevelVisibility()
+flushRefresh()
+assert(headIcons[1].point == "BOTTOM", "badges move away from top item levels")
+GameTooltip.GetOwner = function() return head end
+GameTooltip.GetItem = function() return "Hat", "item:900001" end
+tipUpdate(GameTooltip)
+assert(lines[#lines] == "FLB comparison: Balance, Feral Bear")
+prospectiveGain[900001] = { -1, -1, -1 }
+changed()
+flushRefresh()
+assert(shown(headIcons) == "INV_Enchant_Disenchant", "equipped non-winner follows bound disenchant rules")
+assert(headIcons[5].point == "BOTTOMRIGHT")
+prospectiveGain[900001][1] = 0
+event("BAG_UPDATE_DELAYED")
+assert(shown(headIcons) == "Spell_Nature_StarFall")
+prospectiveGain[900001][2] = 0
+event("PLAYERBANKSLOTS_CHANGED")
+assert(shown(headIcons) == "Spell_Nature_StarFall,Ability_Druid_CatForm")
+SlashCmdList.FOREVERUPGRADES("toggle")
+flushRefresh()
+assert(shown(headIcons) == "")
+SlashCmdList.FOREVERUPGRADES("toggle")
+flushRefresh()
+assert(shown(headIcons) == "Spell_Nature_StarFall,Ability_Druid_CatForm")
+worn[1] = nil
+event("PLAYER_EQUIPMENT_CHANGED", 1)
+assert(shown(headIcons) == "" and #inspectIcons == 0)
+print("Mock runtime: personal equipment badges refresh, avoid item levels, and follow bound TSM rules")
