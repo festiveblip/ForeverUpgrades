@@ -349,17 +349,19 @@ local api = {
     GetGain = function(link, line, opts)
         local id = tonumber(link:match("item:(%d+)"))
         local rows = opts.carried and gains or prospectiveGain
+        if not opts.carried and not rows[id] then return scores[id] and scores[id][line] end
         return rows[id] and rows[id][line]
     end,
     OnChanged = function(callback) changed = callback end,
 }
 _G.ForeverLevelingBiS_API = api
 event("ADDON_LOADED", "ForeverLevelingBiS")
-assert(shown(medallionIcons) == feralIcons, "the provider's positive paired-slot gain wins")
+assert(shown(medallionIcons) == feralIcons, "Medallion scores in the best pair for Cat and Bear")
 gains[medallion][2] = -1.4
+scores[medallion][2] = 14
 changed()
 event("BAG_UPDATE_DELAYED")
-assert(shown(medallionIcons) == "Ability_Racial_BearForm", "the provider's negative paired-slot gain loses")
+assert(shown(medallionIcons) == "Ability_Racial_BearForm", "a lower score drops Medallion out of Cat's best pair")
 print("Mock runtime: FLB verdict changes refresh badges")
 
 local talisman, collar, shoulders, clutch = 13177, 11755, 15441, 14503
@@ -394,12 +396,12 @@ assert(shown(shoulderIcons) == "Spell_Nature_StarFall", "suffix shoulders win on
 GameTooltip.GetOwner = function() return shoulderButton end
 GameTooltip.GetItem = function() return "Supreme Shoulders of Magic", "item:15441:0:0:0:0:0:-999:0:60" end
 tipUpdate(GameTooltip)
-assert(lines[#lines] == "FLB comparison: Balance", "the tooltip and badge agree on the suffix variant")
+assert(lines[#lines] == "Best owned: Balance", "the tooltip and badge agree on the suffix variant")
 
-gains[talisman][3] = nil
+prospectiveGain[talisman] = { -1, -1 }
 event("BAG_UPDATE_DELAYED")
 assert(shown(neckIcons) == "", "missing FLB verdict cannot fall back to a different scorer")
-gains[talisman][3] = -1.6
+prospectiveGain[talisman][3] = -1.6
 GetInventoryItemLink = function(unit, slot) if slot ~= 2 then return inventory(unit, slot) end end
 event("BAG_UPDATE_DELAYED")
 assert(shown(neckIcons) == "", "equipped item without a link still blocks the neck comparison")
@@ -417,6 +419,7 @@ assert(output:find("Feral Bear [FLB line 3 (bank)]: score 70.70, gain -1.60 | no
 print("Mock runtime: collar and shoulders use one provider; tooltip and diagnostics agree with badges")
 
 local cloak, thorn = 22269, 276337
+scores[cloak], scores[thorn] = { 0, 1, 0 }, { 0, 0, 0 }
 gains[slashers], gains[cloak], gains[thorn] = { -14.6, 0, 0 }, { -287, 0, -23.8 }, { -13.2, -12.7, -12.3 }
 local balance, catIcon, bearIcon = "Spell_Nature_StarFall", "Ability_Druid_CatForm", "Ability_Racial_BearForm"
 local cases = {
@@ -424,9 +427,11 @@ local cases = {
     { cloak, catIcon }, { thorn, "" }, { collar, "" },
 }
 local testButton, testIcons = button()
+bags[0][2] = nil
 playerBank = true
 event("BANKFRAME_OPENED")
 for _, bag in ipairs({ 0, 6 }) do
+    bags[bag == 0 and 6 or 0][1] = nil
     for _, case in ipairs(cases) do
         local id, expected = unpack(case)
         bags[bag][1] = id
@@ -448,7 +453,8 @@ changed()
 event("BAG_UPDATE_DELAYED")
 showRoll(1)
 assert(shown(rollIcons) == balance, "acquisitions use FLB's new-copy verdict and never badge zero gain")
-print("Mock runtime: six reported regressions agree with FLB on bag and bank buttons; loot uses new-copy gain")
+scores[offerId], prospectiveGain[offerId] = nil, nil
+print("Mock runtime: six reported regressions retain their expected bag and bank badges; loot uses new-copy gain")
 
 local ring, ezra, flesh, bagRing, bankRing = 22433, 276396, 13373, 13001, 13178
 local baseInstant = C_Item.GetItemInfoInstant
@@ -504,9 +510,10 @@ print("Mock runtime: Scholomance rings and loot compare with the best pair acros
 local deIcon, deItem, reagent = "INV_Enchant_Disenchant", 900005, 118
 local qualityInfo, classInfo = C_Item.GetItemInfo, C_Item.GetItemInfoInstant
 Enum.ItemBind = { None = 0, OnAcquire = 1, OnEquip = 2 }
+local deBindType = Enum.ItemBind.OnAcquire
 C_Item.GetItemInfo = function(link)
     if link == "item:" .. deItem then
-        return "Item", link, 2, 60, 1, nil, nil, nil, nil, nil, nil, nil, nil, Enum.ItemBind.OnAcquire
+        return "Item", link, 2, 60, 1, nil, nil, nil, nil, nil, nil, nil, nil, deBindType
     end
     if link == "item:" .. reagent then return "Item", link, 2, 60, 1 end
     return qualityInfo(link)
@@ -549,8 +556,10 @@ showRoll(1)
 assert(shown(rollIcons) == deIcon, "a bind-on-pickup roll doesn't need an AH price")
 MerchantFrameItem_UpdateQuality({ ItemButton = merchantButton }, rollLinks[1])
 assert(shown(merchantIcons) == deIcon, "prospective BoP is inferred from the item even without a roll flag")
+deBindType = Enum.ItemBind.OnEquip
 
 gains[deItem] = { 0.05 }
+scores[deItem] = { 1 }
 checkValue(deItem, true, balance)
 gains[deItem] = nil
 scores[deItem], prospectiveGain[deItem] = { 1 }, { 1 }
@@ -610,6 +619,7 @@ local watchIcon = deIcons[#deIcons]
 assert(watchIcon.point == "TOPRIGHT" and watchIcon.y < -deIcons[1].size)
 local expireBank, expireBankIcons = button(20)
 gains[deItem], destroy = { 0.05 }, 90
+scores[deItem], bags[0][1] = { 1 }, nil
 bags[6][1], playerBank = deItem, true
 event("BANKFRAME_OPENED")
 overlay(expireBank, { bag = 6, slot = 1, info = C_Container.GetContainerItemInfo(6, 1) })
@@ -630,6 +640,7 @@ assert(lines[before + 2] == "TSM: expired 6/4 times — won't be posted")
 ItemRefTooltip = GameTooltip
 
 gains[deItem] = nil
+scores[deItem] = nil
 expiredCount = 4
 checkValue(deItem, false, coin .. "," .. watch)
 expiredCount = 3
@@ -772,7 +783,7 @@ api.GetSpecLines = function()
     configured[1].compare = "bags"
     return configured
 end
-worn[1], prospectiveGain[900001] = 900001, { 0, -1, 0 }
+worn[1], prospectiveGain[900001], scores[900001] = 900001, { 0, -1, 0 }, { 1, -1, 1 }
 TSM_API = {
     ToItemString = function(link) return link end,
     GetCustomPriceValue = function(source)
@@ -806,16 +817,19 @@ assert(headIcons[1].point == "BOTTOM", "badges move away from top item levels")
 GameTooltip.GetOwner = function() return head end
 GameTooltip.GetItem = function() return "Hat", "item:900001" end
 tipUpdate(GameTooltip)
-assert(lines[#lines] == "FLB comparison: Balance, Feral Bear")
+assert(lines[#lines] == "Best owned: Balance, Feral Bear")
 prospectiveGain[900001] = { -1, -1, -1 }
+scores[900001] = { -1, -1, -1 }
 changed()
 flushRefresh()
 assert(shown(headIcons) == "INV_Enchant_Disenchant", "equipped non-winner follows bound disenchant rules")
 assert(headIcons[5].point == "BOTTOMRIGHT")
 prospectiveGain[900001][1] = 0
+scores[900001][1] = 1
 event("BAG_UPDATE_DELAYED")
 assert(shown(headIcons) == "Spell_Nature_StarFall")
 prospectiveGain[900001][2] = 0
+scores[900001][2] = 1
 event("PLAYERBANKSLOTS_CHANGED")
 assert(shown(headIcons) == "Spell_Nature_StarFall,Ability_Druid_CatForm")
 SlashCmdList.FOREVERUPGRADES("toggle")
@@ -847,10 +861,10 @@ end
 prospectiveGain[strongRing][2] = -2 -- FLB judges a link as a second copy, not the worn copy.
 event("BANKFRAME_OPENED")
 assert(shown(finger0Icons) == "", "zero new-copy gain is not membership in the best pair")
-assert(shown(finger1Icons) == "Ability_Druid_CatForm", "second-best stays marked in bags scope only")
+assert(shown(finger1Icons) == "", "stronger bag and bank rings outrank both worn rings")
 bags[0][1] = nil
 event("BAG_UPDATE_DELAYED")
-assert(shown(finger0Icons) == "Ability_Druid_CatForm", "worn comparison is not a best-owned verdict")
+assert(shown(finger0Icons) == "" and shown(finger1Icons) == druidIcons, "best owned includes bank for all scopes")
 bags[0][1] = bagRing
 
 local flyoutButton, flyoutIcons = surface()
@@ -872,13 +886,13 @@ end
 event("ADDON_LOADED", "Blizzard_FrameXML")
 flyoutVisible, flyoutButton.location = true, 0
 flyoutScripts.OnShow()
-assert(shown(flyoutIcons) == "Ability_Druid_CatForm,Ability_Racial_BearForm," .. coin)
+assert(shown(flyoutIcons) == druidIcons .. "," .. coin)
 flyoutButton.location = 6
 EquipmentFlyout_UpdateItems()
-assert(shown(flyoutIcons) == "Ability_Druid_CatForm,Ability_Racial_BearForm," .. coin, "bank location")
+assert(shown(flyoutIcons) == druidIcons .. "," .. coin, "bank location")
 flyoutButton.location = 11
 EquipmentFlyout_UpdateItems()
-assert(shown(flyoutIcons) == "Ability_Druid_CatForm", "worn alternative uses the worn verdict and is bound")
+assert(shown(flyoutIcons) == "", "worn alternative uses the same membership and is bound")
 flyoutButton.location = 100
 EquipmentFlyout_UpdateItems()
 assert(shown(flyoutIcons) == "", "reused special action clears previous badges")
@@ -891,7 +905,7 @@ assert(shown(flyoutIcons):find(coin, 1, true))
 flyoutVisible = false
 flyoutScripts.OnHide()
 assert(shown(flyoutIcons) == "", "closing the flyout clears recycled states")
-print("Mock runtime: equipped ring membership by scope and flyout bag, bank, worn and special locations passed")
+print("Mock runtime: owned ring membership and flyout bag, bank, worn and special locations passed")
 
 local hat, unresolved = 21525, 902001
 local beforeInstant, beforeInventory = C_Item.GetItemInfoInstant, GetInventoryItemLink
@@ -943,3 +957,113 @@ event("ITEM_DATA_LOAD_RESULT", unresolved, true)
 event("ITEM_DATA_LOAD_RESULT", 902002, true)
 assert(refreshes == 3, "duplicate and unrelated item loads do not refresh")
 print("Mock runtime: cosmetic and unresolved item load feedback settles during idle frames")
+
+do
+    local first, last = 902011, 902016
+    local gearInfo = C_Item.GetItemInfoInstant
+    C_Item.GetItemInfoInstant = function(id)
+        if id >= first and id <= last then return id, "Armor", "Misc", "INVTYPE_TRINKET", nil, 4, 0 end
+        return gearInfo(id)
+    end
+    C_Item.GetItemUniquenessByID = function(id) return id == first end
+    C_Container.GetContainerNumSlots = function(bag) return bag == 0 and 6 or 2 end
+    worn[13], worn[14] = nil, nil
+    bags[0], bags[6] = { first, first, first + 1, first + 2, first + 3, first + 4 }, { last }
+    TSM_API = nil
+    for id = first, last do
+        local value = id == first and 100 or id == last and 80 or 20
+        scores[id], gains[id] = { value, value, value }, { 10, 10, 10 }
+    end
+    local bankButton, bankIcons = button()
+    local function badges(slot, bag)
+        bag = bag or 0
+        local b, icons = testButton, testIcons
+        if bag == 6 then b, icons = bankButton, bankIcons end
+        overlay(b, { bag = bag, slot = slot, info = C_Container.GetContainerItemInfo(bag, slot) })
+        return shown(icons)
+    end
+    event("BANKFRAME_OPENED")
+    event("BANKFRAME_CLOSED")
+    bags[6][1] = nil
+    assert(badges(1) == druidIcons and badges(2) == "", "unique duplicates use only the first bag slot")
+    for slot = 3, 6 do assert(badges(slot) == "", "positive FLB gain does not make every trinket best") end
+    bags[6][1] = last
+    assert(badges(1, 6) == druidIcons, "the second winner comes from the cached bank")
+    local before = #lines
+    badges(2)
+    GameTooltip.GetOwner = function() return testButton end
+    GameTooltip.GetItem = function() return "Duplicate", "item:" .. first end
+    tipUpdate(GameTooltip)
+    assert(#lines == before, "the losing copy's tooltip does not claim best owned")
+    badges(1)
+    local winnerTip = { GetOwner = GameTooltip.GetOwner, GetItem = GameTooltip.GetItem, AddLine = GameTooltip.AddLine }
+    ItemRefTooltip = winnerTip
+    tipUpdate(winnerTip)
+    assert(lines[#lines] == "Best owned: Balance, Feral Cat, Feral Bear")
+    ItemRefTooltip = GameTooltip
+    worn[13] = first
+    event("PLAYER_EQUIPMENT_CHANGED", 13)
+    assert(badges(1) == "" and badges(2) == "", "equipped wins an exact tie")
+    worn[13] = nil
+    C_Item.GetItemUniquenessByID = function() return false end
+    event("PLAYER_EQUIPMENT_CHANGED", 13)
+    assert(badges(1) == druidIcons and badges(2) == druidIcons and badges(1, 6) == "",
+        "both physical copies of a non-unique trinket may win")
+    print("Mock runtime: six trinkets, unique duplicates, deterministic ties, cached bank and copy-specific tooltips passed")
+end
+
+do
+    local seal, loaded, destroy, loads, reads = 13345, false, 25907, 0, 0
+    local instantInfo, fullInfo, load = C_Item.GetItemInfoInstant, C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID
+    C_Item.GetItemInfoInstant = function(id)
+        if id == seal then return id, "Armor", "Misc", "INVTYPE_FINGER", nil, 4, 0 end
+        return instantInfo(id)
+    end
+    C_Item.GetItemInfo = function(link)
+        if link == "item:13345" then
+            if not loaded then return end
+            return "Seal of Rivendare", link, 3, 63, 58, nil, nil, nil, nil, nil, nil, nil, nil, Enum.ItemBind.OnAcquire
+        end
+        return fullInfo(link)
+    end
+    C_Item.RequestLoadItemDataByID = function(id)
+        if id == seal then loads = loads + 1 else load(id) end
+    end
+    TSM_API = {
+        ToItemString = function(link) return link == "item:13345" and "i:13345" or nil end,
+        GetCustomPriceValue = function(source)
+            if source == "VendorSell" then return 23033 end
+            if source == "Destroy" then reads = reads + 1; return destroy end
+        end,
+    }
+    scores[seal], prospectiveGain[seal] = { 1, 1, 1 }, { -2.6, -21.8, -85.6 }
+    bags[0][2] = seal
+    local sealButton, sealIcons = button()
+    event("BAG_UPDATE_DELAYED")
+    local function paintSeal()
+        local info = C_Container.GetContainerItemInfo(0, 2)
+        assert(info.isBound == false, "model an overlay whose initial binding flag is false")
+        overlay(sealButton, { bag = 0, slot = 2, info = info })
+    end
+    paintSeal()
+    assert(shown(sealIcons) == "" and loads == 1 and reads == 0)
+    event("ITEM_DATA_LOAD_RESULT", seal, true)
+    assert(shown(sealIcons) == "" and loads == 1, "item load can complete before quality is available")
+    loaded = true
+    paintSeal()
+    assert(shown(sealIcons) == deIcon and reads == 1, "unresolved quality did not poison the current price cache")
+    loaded = false
+    event("BAG_UPDATE_DELAYED")
+    assert(shown(sealIcons) == "" and loads == 1)
+    loaded = true
+    event("GET_ITEM_INFO_RECEIVED", seal, true)
+    assert(shown(sealIcons) == deIcon, "item-info event repaints tradeable BoP gear without retrying")
+    destroy = 20000
+    event("AUCTION_HOUSE_CLOSED")
+    assert(shown(sealIcons) == "")
+    destroy = 25907
+    SlashCmdList.FOREVERUPGRADES("refresh")
+    flushRefresh()
+    assert(shown(sealIcons) == deIcon, "manual refresh also uses the latest TSM values")
+    print("Mock runtime: Seal of Rivendare gets DE after delayed quality, ignores absent AH price, and refreshes TSM prices")
+end

@@ -31,7 +31,7 @@ local function choose(entries, scores, isPaired)
         end
     end
     for i, a in ipairs(entries) do
-        consider(a, nil, scores[a])
+        if a.hand ~= "off" then consider(a, nil, scores[a]) end
         if isPaired then
             for j = i + 1, #entries do
                 local b = entries[j]

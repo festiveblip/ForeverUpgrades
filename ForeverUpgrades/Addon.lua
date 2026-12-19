@@ -4,9 +4,10 @@ local frame = CreateFrame("Frame")
 local db, bankOpen, queued, ready, ellesmere
 local marks, marksByLink, itemMeta, priceCache, itemRequests = {}, {}, {}, {}, {}
 local cosmetics = {}
+local waitingForQuality = {}
 local ownedBySlot, prospects, scoringMode = {}, {}
 local scoringAPI, scoringLines
-local weaponVerdict, ownedVerdict, equippedVerdict
+local weaponVerdict, ownedVerdict
 local buttons = setmetatable({}, { __mode = "k" })
 local tooltipOwners = setmetatable({}, { __mode = "kv" })
 local stock = setmetatable({}, { __mode = "k" })
@@ -230,50 +231,43 @@ end
 local function flbItem(link, slot, knownID)
     local id = itemID(link) or knownID
     if not id then return end
-    if not slot then
-        local loc = select(4, C_Item.GetItemInfoInstant(id))
-        if not loc then
-            requestItem(id)
-            return nil, true
-        end
-        slot = groups[loc]
+    local loc = select(4, C_Item.GetItemInfoInstant(id))
+    if not slot and not loc then
+        requestItem(id)
+        return nil, true
     end
-    if not slot or slot == "hands" then return end
+    slot = slot or groups[loc]
+    local hand = weaponHands[loc]
+    if not slot or (slot == "hands" and not hand and loc) then return end
     local extra = ns.gearItems[id]
     local limit, max
     if C_Item.GetItemUniqueness then limit, max = C_Item.GetItemUniqueness(id) end
     if not link then requestItem(id) end
     return {
-        id = id, link = link, slot = slot,
+        id = id, link = link, slot = slot, hand = hand,
         unique = extra and extra[4] == 1 or C_Item.GetItemUniquenessByID and C_Item.GetItemUniquenessByID(id),
         limit = limit and limit ~= 0 and limit or extra and extra[5] ~= 0 and extra[5] or nil,
         limitMax = max,
     }
 end
 
-local function flbVerdict(link, spec, carried)
+local function flbVerdict(link, spec)
     if isCosmetic(itemID(link)) then return false end
     local hand = weaponVerdict and weaponHand(link)
-    if hand then return weaponVerdict(spec, link, hand, carried) end
-    if not carried then
-        if ownedVerdict then
-            local item, loading = flbItem(link)
-            if item then return ownedVerdict(spec, item) end
-            return false, nil, loading
-        end
-        return false
+    if hand then return weaponVerdict(spec, link, hand, false) end
+    if ownedVerdict then
+        local item, loading = flbItem(link)
+        if item then return ownedVerdict(spec, item) end
+        return false, nil, loading
     end
-    local badge, gain, loading = Scoring.flbVerdict(scoringAPI, scoringLines[spec], link, carried)
-    local id = loading and itemID(link)
-    if id then requestItem(id) end
-    return badge, gain, loading
+    return false
 end
 
-local function flbSpecs(link, carried)
+local function flbSpecs(link)
     if not itemID(link) then return end
     local specs = {}
     for _, spec in ipairs(Scoring.specs) do
-        if flbVerdict(link, spec, carried) then specs[#specs + 1] = spec end
+        if flbVerdict(link, spec) then specs[#specs + 1] = spec end
     end
     if #specs > 0 then return specs end
 end
@@ -283,7 +277,7 @@ local function prospectiveSpecs(link)
     if not key or not scoringMode then return end
     if prospects[key] ~= nil then return prospects[key] or nil end
     if scoringAPI then
-        prospects[key] = flbSpecs(link, false) or false
+        prospects[key] = flbSpecs(link) or false
         return prospects[key] or nil
     end
     local candidates = {}
@@ -365,13 +359,16 @@ local function disenchantable(link)
     local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
     if loc == nil then
         requestItem(id)
-        return false
+        return nil
     end
     if (class ~= 2 and class ~= 4) or loc == "" or loc == "INVTYPE_NON_EQUIP"
         or loc == "INVTYPE_BODY" or loc == "INVTYPE_TABARD" then return false end
     local quality = select(3, C_Item.GetItemInfo(link))
-    if quality == nil then requestItem(id) end
-    return quality and quality >= 2 and quality < 5
+    if quality == nil then
+        requestItem(id)
+        return nil
+    end
+    return quality >= 2 and quality < 5
 end
 
 local function valueMarker(state, specs)
@@ -389,10 +386,15 @@ local function valueMarker(state, specs)
             if success then return value end
         end
         prices = { market = price("DBMarket"), vendor = price("VendorSell") }
-        if disenchantable(link) then prices.destroy = price("Destroy") end
-        priceCache[key] = prices
+        local eligible = disenchantable(link)
+        if eligible then prices.destroy = price("Destroy") end
+        if eligible == nil then
+            waitingForQuality[itemID(link)] = link
+        else
+            priceCache[key] = prices
+        end
     end
-    if state.prospective and bound ~= true and Enum.ItemBind then
+    if (state.prospective or state.key and prices.destroy) and bound ~= true and Enum.ItemBind then
         local bindType = select(14, C_Item.GetItemInfo(link))
         if bindType ~= nil and bindType == Enum.ItemBind.OnAcquire then bound = true end
     end
@@ -642,10 +644,9 @@ local function paintEquipment()
     end
 end
 
-local function markOwned(key, link, specs, equipped)
+local function markOwned(key, link, specs)
     if not specs then return end
     marks[key] = { link = link, specs = specs }
-    if equipped then return end
     local variant = itemKey(link)
     local byLink = marksByLink[variant] or {}
     for _, spec in ipairs(specs) do byLink[spec] = true end
@@ -659,33 +660,31 @@ local function refresh()
     ownedBySlot, prospects, scoringMode = {}, {}, nil
     scoringLines = Scoring.tooltipLines(scoringAPI)
     if bankOpen then scanBank() end
-    weaponVerdict, ownedVerdict, equippedVerdict = nil, nil, nil
-    local function collectWeapons(weapons, link)
-        local hand = weaponHand(link)
-        if hand then weapons[#weapons + 1] = { link = link, hand = hand } end
-    end
+    weaponVerdict, ownedVerdict = nil, nil
     local druid = select(2, UnitClass("player")) == "DRUID"
     local flbScores = druid and scoringAPI and type(scoringAPI.ScoreItem) == "function"
-    local weapons, flbGear, carried, worn = {}, {}, {}, {}
-    local function collectFLB(link, group, id, key, equipped, bank)
+    local weapons, flbGear, flbItems = {}, {}, {}
+    local function collectFLB(link, group, id, key, equipped)
         if isCosmetic(itemID(link) or id) then return end
-        if flbScores then collectWeapons(weapons, link) end
         local item = flbItem(link, group, id)
         if item then
-            item.key, item.equipped, item.bank = key, equipped, bank
+            item.key, item.equipped = key, equipped
+            flbItems[#flbItems + 1] = item
+            if item.slot == "hands" then
+                if item.hand and item.link then weapons[#weapons + 1] = item end
+                return
+            end
             local pool = flbGear[item.slot] or {}
             flbGear[item.slot] = pool
             pool[#pool + 1] = item
         end
-        return item
     end
     if druid and (db.enabled or flbScores) then
         local items = {}
-        local function owned(bag, slot, link, _, id, bank)
+        local function owned(bag, slot, link, id)
             local key = slotKey(bag, slot)
             if scoringAPI then
-                if flbScores then collectFLB(link, nil, id, key, false, bank) end
-                if db.enabled then carried[key] = link end
+                if flbScores then collectFLB(link, nil, id, key, false) end
             else include(items, link, key, false) end
         end
         for slot, group in ipairs(equippedGroups) do
@@ -697,10 +696,8 @@ local function refresh()
                 if not isCosmetic(itemID(link) or id) then
                     local key = "worn:" .. slot
                     if flbScores then
-                        worn[key] = { link = link, item = collectFLB(link, group, id, key, true) }
-                    elseif scoringAPI then
-                        worn[key] = { link = link, item = flbItem(link, group, id) }
-                    else
+                        collectFLB(link, group, id, key, true)
+                    elseif not scoringAPI then
                         if id then requestItem(id) end
                         include(items, link, key, true, group, id)
                     end
@@ -711,39 +708,28 @@ local function refresh()
             local bag = Enum.BagIndex[name]
             if bag ~= nil then
                 for slot = 1, C_Container.GetContainerNumSlots(bag) do
-                    local link, bound, id = bagRecord(bag, slot)
-                    owned(bag, slot, link, bound, id)
+                    local link, _, id = bagRecord(bag, slot)
+                    owned(bag, slot, link, id)
                 end
             end
         end
-        for bag, tab in pairs(db.bank) do
-            for slot, link in pairs(tab) do owned(bag, slot, link, nil, nil, true) end
+        local bankBags = {}
+        for bag in pairs(db.bank) do bankBags[#bankBags + 1] = bag end
+        table.sort(bankBags)
+        for _, bag in ipairs(bankBags) do
+            local tab, bankSlots = db.bank[bag], {}
+            for slot in pairs(tab) do bankSlots[#bankSlots + 1] = slot end
+            table.sort(bankSlots)
+            for _, slot in ipairs(bankSlots) do owned(bag, slot, tab[slot]) end
         end
         if flbScores then
             weaponVerdict = Scoring.weaponSetup(scoringAPI, scoringLines, weapons, itemID, requestItem)
             ownedVerdict = Scoring.ownedUpgrades(scoringAPI, scoringLines, flbGear, requestItem)
         end
-        local carriedSpecs = {}
-        for key, link in pairs(carried) do
-            if carriedSpecs[link] == nil then carriedSpecs[link] = flbSpecs(link, true) or false end
-            markOwned(key, link, carriedSpecs[link] or nil)
-        end
-        if scoringAPI and db.enabled then
-            equippedVerdict = function(key, spec)
-                local entry = worn[key]
-                if not entry or not entry.link then return false end
-                local item = entry.item
-                local badge, gain, loading = Scoring.flbEquipped(scoringAPI, scoringLines[spec], entry.link,
-                    key, item, item and flbGear[item.slot], requestItem)
-                if loading then requestItem(itemID(entry.link)) end
-                return badge, gain
-            end
-            for key, entry in pairs(worn) do
-                local specs = {}
-                for _, spec in ipairs(Scoring.specs) do
-                    if equippedVerdict(key, spec) then specs[#specs + 1] = spec end
-                end
-                if #specs > 0 then markOwned(key, entry.link, specs, true) end
+        if flbScores and db.enabled then
+            local winners = Scoring.flbOwned(scoringAPI, scoringLines, flbItems, requestItem)
+            for _, item in ipairs(flbItems) do
+                markOwned(item.key, item.link, winners[item.key])
             end
         end
         table.sort(items, function(a, b) return a.key < b.key end)
@@ -755,7 +741,7 @@ local function refresh()
             local pool = ownedBySlot[item.slot] or {}
             ownedBySlot[item.slot] = pool
             pool[#pool + 1] = item
-            markOwned(item.key, item.link, winners[item.key], item.equipped)
+            markOwned(item.key, item.link, winners[item.key])
         end
     end
     for _, state in pairs(buttons) do
@@ -826,7 +812,7 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
     end
     if specs then
         local label = state and state.prospective and "Would be best owned: " or "Best owned: "
-        if scoringAPI then label = state and state.prospective and "FLB upgrade: " or "FLB comparison: " end
+        if scoringAPI and state and state.prospective then label = "FLB upgrade: " end
         tooltip:AddLine(label .. table.concat(specs, ", "), 0.5, 1, 0.55, true)
     end
     markedTips[tooltip] = key
@@ -890,10 +876,11 @@ local function debugItem(link)
         for _, spec in ipairs(Scoring.specs) do
             local line = scoringLines[spec]
             local badge, gain
-            if equipped and equippedVerdict then
-                badge, gain = equippedVerdict(equipped, spec)
+            if equipped or carried then
+                badge = marksByLink[variant] and marksByLink[variant][spec]
+                if line then gain = scoringAPI.GetGain(link, line.index, { carried = carried }) end
             else
-                badge, gain = flbVerdict(link, spec, carried)
+                badge, gain = flbVerdict(link, spec)
             end
             local value = line and scoringAPI.ScoreItem and scoringAPI.ScoreItem(link, false, line.index)
             local source = not carried and not equipped and line and ("FLB line %d (best owned)"):format(line.index)
@@ -968,10 +955,10 @@ end
 
 for _, event in ipairs({
     "ADDON_LOADED", "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED",
-    "PLAYER_LEVEL_UP", "PLAYER_TALENT_UPDATE", "ITEM_DATA_LOAD_RESULT", "BANKFRAME_OPENED",
+    "PLAYER_LEVEL_UP", "PLAYER_TALENT_UPDATE", "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED", "BANKFRAME_OPENED",
     "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED",
     "BAG_CONTAINER_UPDATE", "BANK_TABS_CHANGED", "SKILL_LINES_CHANGED",
-    "EQUIPMENT_SETS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED",
+    "EQUIPMENT_SETS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED", "AUCTION_HOUSE_CLOSED",
 }) do
     frame:RegisterEvent(event)
 end
@@ -990,10 +977,14 @@ frame:SetScript("OnEvent", function(_, event, arg, success)
         bankOpen = true
     elseif event == "BANKFRAME_CLOSED" then
         bankOpen = false
-    elseif event == "ITEM_DATA_LOAD_RESULT" then
-        if not arg or not itemRequests[arg] then return end
-        itemRequests[arg] = false
-        if not success then return end
+    elseif event == "ITEM_DATA_LOAD_RESULT" or event == "GET_ITEM_INFO_RECEIVED" then
+        if not arg then return end
+        local requested = itemRequests[arg]
+        if requested and (success or event == "ITEM_DATA_LOAD_RESULT") then itemRequests[arg] = false end
+        local waiting = waitingForQuality[arg]
+        local resolved = success and waiting and select(3, C_Item.GetItemInfo(waiting)) ~= nil
+        if resolved then waitingForQuality[arg] = nil end
+        if not success or not (requested or resolved) then return end
     end
     schedule()
 end)

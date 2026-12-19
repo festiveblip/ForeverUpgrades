@@ -21,53 +21,44 @@ function Scoring.tooltipLines(api)
     return lines
 end
 
-local function ownedScope(line)
-    return line.compare == "bags" or line.compare == "bank"
-end
-
-function Scoring.flbVerdict(api, line, link, carried)
+function Scoring.flbVerdict(api, line, link)
     if not line then return false end
-    local gain, loading = api.GetGain(link, line.index, { carried = carried })
-    if loading or gain == nil then return false, gain, loading end
-    return gain >= api.UPGRADE_GAIN or gain == 0 and carried and ownedScope(line), gain
-end
-
-function Scoring.flbEquipped(api, line, link, key, item, pool, request)
-    if not line or not ownedScope(line) then return false end
     local gain, loading = api.GetGain(link, line.index, { carried = false })
     if loading or gain == nil then return false, gain, loading end
-    if not item or (item.slot ~= "finger" and item.slot ~= "trinket") then return gain == 0, gain end
-    if not api.ScoreItem then return false, gain end
-    local candidates = {}
-    for _, entry in ipairs(pool or {}) do
-        if not entry.bank or line.compare == "bank" then candidates[#candidates + 1] = entry end
+    return gain >= api.UPGRADE_GAIN, gain
+end
+
+local function itemValue(api, item, line, request)
+    if not item.link then return nil, true end
+    local eligible, loading = api.GetGain(item.link, line.index, { carried = false })
+    local score
+    if eligible ~= nil and not loading then
+        score, loading = api.ScoreItem(item.link, item.hand == "off", line.index)
     end
-    -- GetGain cannot identify an equipped copy: a ring link can mean a second copy.
-    local first, second = ns.Rules.best(candidates, line.index, function(entry, index)
-        if not entry.link then return end
-        local eligible, pending = api.GetGain(entry.link, index, { carried = false })
-        if pending then request(entry.id); return end
-        if eligible == nil then return -1 end
-        local score, waiting = api.ScoreItem(entry.link, false, index)
-        if waiting then request(entry.id); return end
-        return score or 0
-    end)
-    return first and first.key == key or second and second.key == key or false, gain
+    if loading then request(item.id) end
+    return score, loading
+end
+
+function Scoring.flbOwned(api, lines, items, request)
+    local cache = {}
+    return ns.Rules.select(items, Scoring.specs, function(item, spec)
+        local line = lines[spec]
+        if not line then return -1 end
+        if not item.link then return end
+        local values = cache[spec]
+        if not values then values = {}; cache[spec] = values end
+        if not values[item.link] then
+            local score, loading = itemValue(api, item, line, request)
+            values[item.link] = { score = score, loading = loading }
+        end
+        local value = values[item.link]
+        if not value.loading then return value.score or -1 end
+    end, true)
 end
 
 function Scoring.ownedUpgrades(api, lines, owned, request)
     local baselines, results = {}, {}
     for spec in pairs(lines) do baselines[spec], results[spec] = {}, {} end
-    local function value(item, line)
-        if not item.link then return nil, true end
-        local eligible, loading = api.GetGain(item.link, line.index, { carried = false })
-        local score
-        if eligible ~= nil and not loading then
-            score, loading = api.ScoreItem(item.link, false, line.index)
-        end
-        if loading then request(item.id) end
-        return score, loading
-    end
     return function(spec, item)
         local line = lines[spec]
         if not line then return false end
@@ -78,7 +69,7 @@ function Scoring.ownedUpgrades(api, lines, owned, request)
             if not baseline then
                 local waiting = false
                 local first, second, _, scores = ns.Rules.best(pool, spec, function(entry)
-                    local score, loading = value(entry, line)
+                    local score, loading = itemValue(api, entry, line, request)
                     waiting = waiting or loading
                     return score or 0
                 end)
@@ -88,7 +79,7 @@ function Scoring.ownedUpgrades(api, lines, owned, request)
                 }
                 baselines[spec][item.slot] = baseline
             end
-            local score, waiting = value(item, line)
+            local score, waiting = itemValue(api, item, line, request)
             result = { waiting = waiting or baseline.waiting }
             if score and not result.waiting then
                 result.gain = ns.Rules.prospectiveGain(item, score, pool, baseline.scores, baseline.score)
